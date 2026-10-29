@@ -16,6 +16,14 @@
   `[regex]`, and `--migemo=false` starts in regex mode. `migemo-dict`, `migemo` and
   `migemo-strict` can be set in the `[ui]` table of the config file. Without a dictionary the
   query is used as the regex, as before.
+* `okane ui` draws amounts in the format each commodity declares in the Ledger file, such as
+  `1,234.50 CHF` for `format 1,000.00 CHF`. `--amount-format=comma3dot|plain` forces one format for
+  every commodity, and the `.` form can switch it during the session. `amount-format` can also be
+  set in the `[ui]` table of the config file. `balance` and `register` output is unchanged
+  (https://github.com/xkikeg/okane/pull/607).
+* `okane-core`: `SingleAmount::as_pretty_display` and `ReportContext::set_pretty_format_override`
+  draw an amount in its commodity's declared format. `as_display` and `as_inline_display` keep
+  printing plain decimals.
 
 ### Changed
 

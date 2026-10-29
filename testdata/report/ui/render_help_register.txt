@@ -2,19 +2,19 @@
 ┌───────│ Moving                                                      │────────┐
 │Date   │   ↑ / k, C-p               up one line                      │        │
 │2024-01│   ↓ / j, C-n               down one line                    │0.00 TWD│
-│2024-01│   K, J                     previous / next entry            │0000 JPY│
+│2024-01│   K, J                     previous / next entry            │,000 JPY│
 │       │   PgUp / PgDn, C-b / C-f   up / down one page               │0.00 CHF│
 │       │   g / Home, G / End        first / last line                │0.00 USD│
 │       │                                                             │0.00 EUR│
 │       │ Search                                                      │0.00 AUD│
 │       │   /                        search payees and dates by regex │0.00 TWD│
-│2024-01│   n, N                     next / previous match, once fixed│2000 JPY│
+│2024-01│   n, N                     next / previous match, once fixed│,000 JPY│
 │       │   C-s, C-r                 incremental search forward / back│0.00 CHF│
 │       │   M-m                      switch romaji (migemo) / regex   │0.00 USD│
 │       │   Esc                      leave the search                 │0.00 EUR│
 │       │                                                             │0.00 AUD│
 │       │ Session                                                     │0.00 TWD│
-│2024-01│   r, F5                    reload the ledger from disk      │2000 JPY│
+│2024-01│   r, F5                    reload the ledger from disk      │,000 JPY│
 │       │   .                        change the query options         │0.00 CHF│
 │       │   ?, F1                    this help                        │0.00 USD│
 │       │   q, Esc                   back to the balance screen       │0.00 EUR│

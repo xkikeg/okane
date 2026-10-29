@@ -99,6 +99,14 @@ the UI: pick a commodity to convert into, bound the dates, or point at a
 different price DB, and the report is recomputed with your place in it kept.
 Whichever ones are in effect are shown in the status bar.
 
+Amounts are drawn in the format each commodity declares in the Ledger file, so
+`commodity CHF` with `format 1,000.00 CHF` shows `1,234.50 CHF`.
+`--amount-format=comma3dot` or `--amount-format=plain` draws every commodity
+that way instead, and the form can switch it too. To make that the default, set
+`amount-format` in the `[ui]` table of the config file (below). This is only about the UI:
+`balance` and `register` always print plain decimals, so that scripts can
+read them.
+
 ### Set defaults in a config file
 
 Flags you pass every time can go in a TOML file instead. okane reads the user
@@ -124,6 +132,7 @@ sort = "date"
 [ui]
 conversion = "up-to-date"
 migemo-dict = "/usr/share/cmigemo/utf-8/migemo-dict"
+amount-format = "comma3dot" # "ledger", "comma3dot" or "plain"
 
 [import]
 rules = "import.yml"      # -r / --rules
