@@ -77,6 +77,11 @@ $ okane ui --start 2024-01-01 --end 2025-01-01 -f /path/to/file.ledger
 
 オプションは `.` で開くダイアログからも変更できます。換算先の通貨、日付範囲、価格DBを書き換えるとレポートが再計算され、選択位置などの状態はそのまま保たれます。現在有効なオプションはステータスバーに表示されます。
 
+金額は Ledger ファイルで各通貨に宣言した書式で表示されます。例えば `commodity CHF` に `format 1,000.00 CHF` とあれば `1,234.50 CHF` と表示されます。
+`--amount-format=comma3dot` や `--amount-format=plain` を指定すると全ての通貨をその書式で表示し、フォームからも切り替えられます。
+既定にするには設定ファイルの `[ui]` に `amount-format` を書きます (後述)。
+これは UI だけの話で、`balance` や `register` はスクリプトから読みやすいよう常に区切りのない数値を出力します。
+
 ### 設定ファイル
 
 毎回指定するオプションはTOMLの設定ファイルに書いておくこともできます。okane はまずユーザー設定
@@ -100,6 +105,7 @@ sort = "date"
 [ui]
 conversion = "up-to-date"
 migemo-dict = "/usr/share/cmigemo/utf-8/migemo-dict"
+amount-format = "comma3dot" # "ledger"、"comma3dot" または "plain"
 
 [import]
 rules = "import.yml"      # -r / --rules
