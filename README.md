@@ -102,6 +102,8 @@ account-filter = "regex"  # "regex" or "exact"
 [register]                # overrides [report] for register only
 conversion = "historical" # "historical" or "up-to-date"
 sort = "date"
+# --filter, only in [balance] and [register] (ui does not take it)
+filter = '!account.startsWith("Equity:")'
 
 [ui]
 conversion = "up-to-date"
