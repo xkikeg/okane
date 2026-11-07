@@ -11,10 +11,21 @@
 //! | `payee` | `string` | Payee of the posting (`; Payee:` override, or the transaction payee). |
 //! | `state` | `string` | `"cleared"`, `"pending"` or `"uncleared"`. Falls back to the transaction state. |
 //! | `account` | `string` | Account of the posting. |
-//! | `transaction`, `t` | `okane.Transaction` | The enclosing transaction: `date`, `payee`, `state` and `postings`. |
+//! | `tags` | `map<string, string>` | Tags of the transaction, overlaid by the posting's own tags. |
+//! | `transaction`, `t` | `okane.Transaction` | The enclosing transaction: `date`, `payee`, `state`, `tags` and `postings`. |
 //!
 //! Each element of `transaction.postings` is an `okane.Posting`, with
-//! `account`, `payee` and `state`.
+//! `account`, `payee`, `state` and `tags`, the last overlaid the same way as
+//! the top-level `tags`. `transaction.tags` has the transaction's tags only,
+//! including `apply tag`.
+//!
+//! A tag without value, such as `:trip:`, maps to `""`, so `"trip" in tags`
+//! matches both `; :trip:` and `; trip: Kyoto`. Looking up a missing key is
+//! an error, so use `"trip" in tags && tags["trip"] == "Kyoto"`, or the
+//! optional syntax `tags[?"trip"].orValue("") == "Kyoto"`.
+//!
+//! Besides the CEL standard library, the strings extension (`lowerAscii()`,
+//! `split()`, ...) is available.
 //!
 //! The `date("2024-01-31")` function builds a value comparable to `date`.
 //! Note that CEL's `getMonth()` counts from 0 (January) and `getDate()`
@@ -26,24 +37,32 @@
 //! hands them out on lookup, borrowing the strings out of the report arena,
 //! and `transaction` is a view on the processed [`Transaction`]. Its
 //! `postings` list is built at most once per transaction, on first access.
+//! `tags` is a view on the [`TagSet`] in the arena too.
 
-use std::{fmt, sync::OnceLock};
+use std::{
+    fmt,
+    sync::{Arc, LazyLock, OnceLock},
+};
 
 use cel::{
-    Context, ExecutionError, Program, Value,
+    Context, Env, ExecutionError, Program, Value,
     common::{
-        traits::Indexer,
-        types::{CelBool, CelList, CelString, CelTimestamp, Type},
+        traits::{self, Container, Indexer, Iterable, Sizer},
+        types::{self as cel_types, CelBool, CelInt, CelList, CelString, CelTimestamp, Type},
         value::{CowVal, Val},
     },
     context::VariableResolver,
+    extensions,
 };
 use chrono::{DateTime, FixedOffset};
 use jiff::civil::Date;
 
 use crate::syntax::ClearState;
 
-use super::transaction::{Posting, Transaction};
+use super::{
+    tag_set::TagSet,
+    transaction::{Posting, Transaction},
+};
 
 /// Error on compiling or evaluating a [`PostingFilter`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -77,8 +96,10 @@ impl fmt::Debug for PostingFilter {
 impl PostingFilter {
     /// Compiles the given CEL expression.
     pub fn new(source: &str) -> Result<Self, FilterError> {
-        let program = Program::compile(source).map_err(|e| FilterError::Parse(e.to_string()))?;
-        let mut root = Context::default();
+        let program = ENV
+            .compile(source)
+            .map_err(|e| FilterError::Parse(e.to_string()))?;
+        let mut root = Context::with_env(Arc::clone(&ENV));
         root.add_function("date", parse_date)
             .expect("date() must not conflict with the standard library");
         Ok(Self {
@@ -111,6 +132,15 @@ impl PostingFilter {
         }
     }
 }
+
+/// The CEL environment every filter is compiled in: the standard library
+/// and the strings extension. It holds no per-filter state, so it's shared.
+static ENV: LazyLock<Arc<Env>> = LazyLock::new(|| {
+    let mut env = Env::stdlib();
+    env.add_extension(extensions::strings)
+        .expect("strings extension must not conflict with the standard library");
+    Arc::new(env)
+});
 
 /// CEL view on a [`Transaction`], shared by all its postings.
 ///
@@ -174,6 +204,7 @@ fn posting_field<'b, 'v>(posting: &'v Posting<'v>, field: &str) -> Option<CowVal
         "account" => CowVal::owned(CelString::from(posting.account.as_str())),
         "payee" => CowVal::owned(CelString::from(posting.payee())),
         "state" => CowVal::owned(state_value(posting.clear_state())),
+        "tags" => CowVal::owned(TagsVal::new(posting.tags())),
         _ => return None,
     })
 }
@@ -200,6 +231,7 @@ impl Indexer for TxnScope<'_> {
             "date" => CowVal::Borrowed(&self.date),
             "payee" => CowVal::owned(CelString::from(self.txn.payee())),
             "state" => CowVal::owned(state_value(self.txn.clear_state())),
+            "tags" => CowVal::owned(TagsVal::new(self.txn.tags())),
             "postings" => CowVal::Borrowed(self.postings()),
             other => return Err(ExecutionError::no_such_key(other)),
         })
@@ -286,6 +318,134 @@ impl Val for PostingVal<'_> {
     }
 }
 
+/// CEL `map<string, string>` view on a [`TagSet`]. A tag without value maps
+/// to `""`.
+///
+/// Lookups go to the set in the arena; only iterating over the keys, as
+/// `tags.exists(k, ...)` does, builds them as CEL values.
+#[derive(Debug)]
+struct TagsVal<'a> {
+    tags: TagSet<'a>,
+    keys: OnceLock<Vec<CelString<'a>>>,
+}
+
+impl<'a> TagsVal<'a> {
+    fn new(tags: TagSet<'a>) -> Self {
+        Self {
+            tags,
+            keys: OnceLock::new(),
+        }
+    }
+
+    fn lookup(&self, key: &dyn Val) -> Result<Option<&'a str>, ExecutionError> {
+        let key =
+            key.downcast_ref::<CelString>()
+                .ok_or_else(|| ExecutionError::UnexpectedType {
+                    got: key.get_type().name().to_string(),
+                    want: "string".to_string(),
+                })?;
+        Ok(self
+            .tags
+            .get_str(key.inner())
+            .map(|entry| entry.value.unwrap_or("")))
+    }
+}
+
+impl Indexer for TagsVal<'_> {
+    fn get<'b, 'v>(&'b self, key: &dyn Val) -> Result<CowVal<'b, 'v>, ExecutionError>
+    where
+        Self: 'v,
+    {
+        match self.lookup(key)? {
+            Some(value) => Ok(CowVal::owned(CelString::from(value))),
+            None => Err(ExecutionError::no_such_key(
+                key.downcast_ref::<CelString>().map_or("", CelString::inner),
+            )),
+        }
+    }
+
+    fn steal<'v>(self: Box<Self>, key: &dyn Val) -> Result<Box<dyn Val + 'v>, ExecutionError>
+    where
+        Self: 'v,
+    {
+        self.get(key).map(CowVal::into_owned)
+    }
+}
+
+impl Container for TagsVal<'_> {
+    fn contains(&self, key: &dyn Val) -> Result<bool, ExecutionError> {
+        self.lookup(key).map(|value| value.is_some())
+    }
+}
+
+impl Sizer for TagsVal<'_> {
+    fn size(&self) -> CelInt {
+        (self.tags.len() as i64).into()
+    }
+}
+
+impl Iterable for TagsVal<'_> {
+    fn iter<'b, 'v>(&'b self) -> Box<dyn traits::Iterator<'b, 'v> + 'b>
+    where
+        Self: 'v,
+    {
+        let keys = self.keys.get_or_init(|| {
+            self.tags
+                .iter()
+                .map(|entry| CelString::from(entry.key.as_str()))
+                .collect()
+        });
+        Box::new(KeyIter(keys.iter()))
+    }
+}
+
+struct KeyIter<'b, 'a>(std::slice::Iter<'b, CelString<'a>>);
+
+impl<'b, 'a: 'v, 'v> traits::Iterator<'b, 'v> for KeyIter<'b, 'a> {
+    fn next(&mut self) -> Option<&'b (dyn Val + 'v)> {
+        self.0.next().map(|key| key as &(dyn Val + 'v))
+    }
+}
+
+impl Val for TagsVal<'_> {
+    fn get_type(&self) -> &Type {
+        &cel_types::MAP_TYPE
+    }
+
+    fn cel_type() -> &'static Type {
+        &cel_types::MAP_TYPE
+    }
+
+    fn as_container(&self) -> Option<&dyn Container> {
+        Some(self)
+    }
+
+    fn as_indexer<'b, 'v>(&'b self) -> Option<&'b (dyn Indexer + 'v)>
+    where
+        Self: 'v,
+    {
+        Some(self)
+    }
+
+    fn as_iterable<'b, 'v>(&'b self) -> Option<&'b (dyn Iterable + 'v)>
+    where
+        Self: 'v,
+    {
+        Some(self)
+    }
+
+    fn as_sizer(&self) -> Option<&dyn Sizer> {
+        Some(self)
+    }
+
+    fn clone_as_boxed<'v>(&self) -> Box<dyn Val + 'v>
+    where
+        Self: 'v,
+    {
+        Box::new(TagsVal::new(self.tags))
+    }
+}
+
 /// Converts the date into a CEL timestamp, which is a chrono type.
 fn midnight_utc(date: Date) -> DateTime<FixedOffset> {
     chrono::NaiveDate::from_ymd_opt(
@@ -308,7 +468,7 @@ fn state_value(state: ClearState) -> CelString<'static> {
 }
 
 /// `date(string)` function: parses `YYYY-MM-DD` into a timestamp at 00:00 UTC.
-fn parse_date(s: std::sync::Arc<String>) -> Result<DateTime<FixedOffset>, ExecutionError> {
+fn parse_date(s: Arc<String>) -> Result<DateTime<FixedOffset>, ExecutionError> {
     jiff::fmt::strtime::parse("%Y-%m-%d", s.as_str())
         .and_then(|tm| tm.to_date())
         .map(midnight_utc)
@@ -455,6 +615,115 @@ mod tests {
             .unwrap(),
             vec![pair("Grocery", "Assets:Bank")]
         );
+    }
+
+    #[test]
+    fn filter_with_strings_extension() {
+        assert_eq!(
+            eval_all(
+                INPUT,
+                r#"payee.lowerAscii() == "grocery" && account == "Assets:Bank""#
+            )
+            .unwrap(),
+            vec![pair("Grocery", "Assets:Bank")]
+        );
+    }
+
+    const TAGGED: &str = indoc! {"
+        apply tag trip: Kyoto
+
+        2024/04/01 Hotel
+            ; :business:
+            Expenses:Travel           100 CHF  ; trip: Osaka
+            Expenses:Food              20 CHF  ; :snack:
+            Assets:Bank
+
+        end apply tag
+
+        2024/04/05 Home
+            Expenses:Food              30 CHF
+            Assets:Bank
+    "};
+
+    #[test]
+    fn missing_tag_is_error() {
+        assert_matches!(
+            eval_all(TAGGED, r#"tags["trip"] == "Kyoto""#),
+            Err(FilterError::Eval(_))
+        );
+    }
+
+    #[test]
+    fn filter_by_tag_presence() {
+        // `:business:` is on the transaction, so every posting sees it.
+        assert_eq!(
+            eval_all(TAGGED, r#""business" in tags"#).unwrap(),
+            vec![
+                pair("Hotel", "Expenses:Travel"),
+                pair("Hotel", "Expenses:Food"),
+                pair("Hotel", "Assets:Bank"),
+            ]
+        );
+        assert_eq!(
+            eval_all(TAGGED, r#""snack" in tags"#).unwrap(),
+            vec![pair("Hotel", "Expenses:Food")]
+        );
+        // A tag without value maps to "".
+        assert_eq!(
+            eval_all(TAGGED, r#"tags[?"snack"] == optional.of("")"#).unwrap(),
+            vec![pair("Hotel", "Expenses:Food")]
+        );
+    }
+
+    #[test]
+    fn filter_by_tag_value_overlaid_by_posting() {
+        // apply tag gives trip: Kyoto; the travel posting overrides it.
+        assert_eq!(
+            eval_all(TAGGED, r#"tags[?"trip"].orValue("") == "Kyoto""#).unwrap(),
+            vec![pair("Hotel", "Expenses:Food"), pair("Hotel", "Assets:Bank")]
+        );
+        assert_eq!(
+            eval_all(TAGGED, r#""trip" in tags && tags["trip"] == "Osaka""#).unwrap(),
+            vec![pair("Hotel", "Expenses:Travel")]
+        );
+    }
+
+    #[test]
+    fn filter_by_transaction_tags() {
+        // transaction.tags is not overlaid.
+        assert_eq!(
+            eval_all(
+                TAGGED,
+                r#"account == "Assets:Bank" && t.tags[?"trip"] == optional.of("Kyoto")"#
+            )
+            .unwrap(),
+            vec![pair("Hotel", "Assets:Bank")]
+        );
+        assert_eq!(
+            eval_all(
+                TAGGED,
+                r#"account == "Assets:Bank" && t.postings.exists(p, "snack" in p.tags)"#
+            )
+            .unwrap(),
+            vec![pair("Hotel", "Assets:Bank")]
+        );
+    }
+
+    #[test]
+    fn tags_as_map() {
+        assert_eq!(
+            eval_all(
+                TAGGED,
+                r#"size(tags) == 3 && tags.exists(k, k == "snack") && tags.all(k, k != "")"#
+            )
+            .unwrap(),
+            vec![pair("Hotel", "Expenses:Food")]
+        );
+        assert_eq!(
+            eval_all(TAGGED, r#"size(t.tags) == 0 && account == "Assets:Bank""#).unwrap(),
+            vec![pair("Home", "Assets:Bank")]
+        );
+        assert_matches!(eval_all(TAGGED, "1 in tags"), Err(FilterError::Eval(_)));
     }
 
     #[test]
