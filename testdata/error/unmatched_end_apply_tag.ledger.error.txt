@@ -1,0 +1,5 @@
+error: end apply tag without matching apply tag
+ --> okane/testdata/error/unmatched_end_apply_tag.ledger:7:1
+  |
+7 | end apply tag
+  | ^^^^^^^^^^^^^ no apply tag to end

@@ -62,6 +62,13 @@
   longer public.
 * Breaking: `okane-core` `ConversionStrategy::UpToDate` field `today` is renamed to `as_of`, as it's
   the date to value the amounts at, not necessarily the current date.
+* Reports (`balance`, `register`, `ui`) now reject a transaction or posting that has the same tag
+  twice, such as `; :trip:` and `; trip: Kyoto`, and an `end apply tag` without an `apply tag`.
+  A tag may still be given again in an inner scope, which then wins, as in Ledger: a posting tag
+  over its transaction's, a transaction tag over an `apply tag`, and an inner `apply tag` over an
+  outer one (https://github.com/xkikeg/okane/issues/619).
+* `okane-core`: `report::Transaction::tags()` and `report::Posting::tags()` return the tags in
+  effect, as a `TagSet`.
 
 ### Removed
 
