@@ -6,12 +6,13 @@ use std::cmp::max;
 use crossterm::event::{KeyCode, KeyEvent};
 use jiff::civil::Date;
 use okane_core::report::query::{Conversion, DateRange};
-use okane_core::report::{Account, AccountAggregate, Amount};
+use okane_core::report::{Account, AccountAggregate, Amount, PostingFilter};
 use regex::Regex;
 
 use crate::ui::table::{NavCommand, TableNav, key_to_nav};
 
 use super::balance::TOTAL_LABEL;
+use super::options::QueryFilter;
 use super::render::amount_line_count;
 use super::search::{SearchIntent, SearchKey, SearchMessage, SearchState, Searchable};
 
@@ -109,10 +110,18 @@ impl Searchable for RegisterRow<'_> {
 
 /// Query parameters reused for every register lookup during the session
 /// (built once from the CLI's `EvalOptions`).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct RegisterQueryTemplate<'ctx> {
     pub conversion: Option<Conversion<'ctx>>,
     pub date_range: DateRange,
+    pub filter: Option<QueryFilter>,
+}
+
+impl RegisterQueryTemplate<'_> {
+    /// The filter to pass to the queries.
+    pub fn filter(&self) -> Option<&PostingFilter> {
+        self.filter.as_ref().map(QueryFilter::get)
+    }
 }
 
 /// State for the register drill-down screen.

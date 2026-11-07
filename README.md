@@ -98,6 +98,7 @@ source = "main.ledger"
 price-db = "prices.db"
 exchange = "CHF"          # -X / --exchange
 account-filter = "regex"  # "regex" or "exact"
+filter = '!account.startsWith("Equity:")' # --filter, a CEL expression
 
 [register]                # overrides [report] for register only
 conversion = "historical" # "historical" or "up-to-date"
