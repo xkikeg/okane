@@ -18,7 +18,7 @@ use super::{
     commodity::OwnedCommodity,
     context::ReportContext,
     eval::{Amount, EvalError, Evaluable},
-    filter::{FilterError, PostingFilter, TxnScope},
+    filter::{CommodityNames, FilterError, PostingFilter, TxnScope},
     price_db::{self, ConversionError, PriceRepository},
     transaction::{Posting, Transaction},
 };
@@ -307,6 +307,7 @@ impl<'ctx> Ledger<'ctx> {
             account_filter,
             filter: query.filter.map(|filter| FilterState {
                 filter,
+                commodities: CommodityNames::new(&ctx.commodities),
                 scope: None,
             }),
             date_range: query.date_range,
@@ -575,6 +576,7 @@ impl<'a, 'ctx> RegisterEntries<'a, 'ctx> {
 /// the last transaction it saw.
 struct FilterState<'a> {
     filter: &'a PostingFilter,
+    commodities: CommodityNames<'a>,
     scope: Option<TxnScope<'a>>,
 }
 
@@ -583,7 +585,7 @@ impl<'a> FilterState<'a> {
     fn matches(&mut self, txn: &'a Transaction<'a>, index: usize) -> Result<bool, FilterError> {
         let scope = match &mut self.scope {
             Some(scope) if scope.is_of(txn) => scope,
-            scope => scope.insert(TxnScope::new(txn)),
+            scope => scope.insert(TxnScope::new(&self.commodities, txn)),
         };
         self.filter.matches(scope, index)
     }
@@ -689,11 +691,15 @@ fn compute_filtered_balance<'a, 'ctx>(
     filter: &PostingFilter,
 ) -> Result<Balance<'ctx>, QueryError> {
     let mut bal = Balance::default();
+    let commodities = CommodityNames::new(&ctx.commodities);
     for txn in txns {
         let mut scope = None;
         for (i, posting) in txn.postings.iter().enumerate() {
             if !account.is_match(&posting.account)
-                || !filter.matches(scope.get_or_insert_with(|| TxnScope::new(txn)), i)?
+                || !filter.matches(
+                    scope.get_or_insert_with(|| TxnScope::new(&commodities, txn)),
+                    i,
+                )?
             {
                 continue;
             }
