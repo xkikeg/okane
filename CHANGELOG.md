@@ -4,8 +4,20 @@
 
 ### Added
 
+* `balance`, `register` and `ui` take `--filter EXPR`, a [CEL](https://cel.dev/) expression
+  evaluated per posting; only postings it accepts are reported. The expression sees the posting's
+  `date`, `payee`, `state` and `account`, and the enclosing `transaction` (alias `t`) with its
+  `postings`, e.g. `--filter 't.postings.exists(p, p.account.startsWith("Expenses:Travel"))'`. Use
+  `date("2024-01-31")` to compare dates. It can also be set as `filter` in the config file, in
+  `[report]` or in a command's own table (https://github.com/xkikeg/okane/issues/619).
+* `okane-core`: `RegisterQuery` and `BalanceQuery` take an optional `&PostingFilter`, and gain a
+  lifetime parameter for it.
+
 ### Changed
 
+* `okane-core`: `report::Posting::payee` is now a method rather than a field, and `Posting` and
+  `Transaction` gain `payee()` and `clear_state()`. They are kept out of line, which keeps a
+  `Posting` smaller than before.
 * `okane-core` syntax types are now covariant over their lifetime, so e.g. a
   `plain::Transaction<'static>` can be used as a `plain::Transaction<'i>`.
   Breaking: decorated fields (`Transaction::posts`, `Posting::account` and `balance`,

@@ -1,0 +1,504 @@
+//! Posting filter written in [CEL](https://cel.dev/).
+//!
+//! A [`PostingFilter`] is evaluated once per posting, and the posting is
+//! included in the report only when the expression returns `true`.
+//!
+//! The expression sees these variables:
+//!
+//! | Variable | Type | Description |
+//! |---|---|---|
+//! | `date` | `timestamp` | Date of the transaction, at 00:00 UTC. |
+//! | `payee` | `string` | Payee of the posting (`; Payee:` override, or the transaction payee). |
+//! | `state` | `string` | `"cleared"`, `"pending"` or `"uncleared"`. Falls back to the transaction state. |
+//! | `account` | `string` | Account of the posting. |
+//! | `transaction`, `t` | `okane.Transaction` | The enclosing transaction: `date`, `payee`, `state` and `postings`. |
+//!
+//! Each element of `transaction.postings` is an `okane.Posting`, with
+//! `account`, `payee` and `state`.
+//!
+//! The `date("2024-01-31")` function builds a value comparable to `date`.
+//! Note that CEL's `getMonth()` counts from 0 (January) and `getDate()`
+//! from 1, so `date.getMonth() == 0` is January.
+//!
+//! # Evaluation
+//!
+//! The variables aren't materialized per posting: a [`VariableResolver`]
+//! hands them out on lookup, borrowing the strings out of the report arena,
+//! and `transaction` is a view on the processed [`Transaction`]. Its
+//! `postings` list is built at most once per transaction, on first access.
+
+use std::{fmt, sync::OnceLock};
+
+use cel::{
+    Context, ExecutionError, Program, Value,
+    common::{
+        traits::Indexer,
+        types::{CelBool, CelList, CelString, CelTimestamp, Type},
+        value::{CowVal, Val},
+    },
+    context::VariableResolver,
+};
+use chrono::{DateTime, FixedOffset};
+use jiff::civil::Date;
+
+use crate::syntax::ClearState;
+
+use super::transaction::{Posting, Transaction};
+
+/// Error on compiling or evaluating a [`PostingFilter`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FilterError {
+    /// The expression is not valid CEL.
+    #[error("failed to parse the filter expression:\n{0}")]
+    Parse(String),
+    /// The expression failed while being evaluated.
+    #[error("failed to evaluate the filter expression: {0}")]
+    Eval(String),
+    /// The expression returned something other than a `bool`.
+    #[error("filter expression must return bool, but got {0}")]
+    NotBool(String),
+}
+
+/// Compiled CEL expression to select postings.
+pub struct PostingFilter {
+    source: String,
+    program: Program,
+    root: Context<'static, 'static>,
+}
+
+impl fmt::Debug for PostingFilter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PostingFilter")
+            .field("source", &self.source)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PostingFilter {
+    /// Compiles the given CEL expression.
+    pub fn new(source: &str) -> Result<Self, FilterError> {
+        let program = Program::compile(source).map_err(|e| FilterError::Parse(e.to_string()))?;
+        let mut root = Context::default();
+        root.add_function("date", parse_date)
+            .expect("date() must not conflict with the standard library");
+        Ok(Self {
+            source: source.to_string(),
+            program,
+            root,
+        })
+    }
+
+    /// Returns the source expression.
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// Returns `true` if the posting at `index` of the transaction matches.
+    // Kept out of line, so that the loops calling it stay tight when no
+    // filter is given.
+    #[inline(never)]
+    pub(super) fn matches(&self, txn: &TxnScope<'_>, index: usize) -> Result<bool, FilterError> {
+        let scope = PostingScope { txn, index };
+        // Context is covariant over the lifetime of the values it holds.
+        let root: &Context<'_, '_> = &self.root;
+        let mut ctx = root.new_inner_scope();
+        ctx.set_variable_resolver(&scope);
+        let result = Value::resolve_val(self.program.expression(), &ctx)
+            .map_err(|e| FilterError::Eval(e.to_string()))?;
+        match result.downcast_ref::<CelBool>() {
+            Some(b) => Ok(*b.inner()),
+            None => Err(FilterError::NotBool(result.get_type().name().to_string())),
+        }
+    }
+}
+
+/// CEL view on a [`Transaction`], shared by all its postings.
+///
+/// It's the value of `transaction`, and cheap to build: the `postings` list
+/// is only built when an expression looks it up.
+#[derive(Debug)]
+pub(super) struct TxnScope<'a> {
+    txn: &'a Transaction<'a>,
+    date: CelTimestamp,
+    postings: OnceLock<CelList<'a>>,
+}
+
+impl<'a> TxnScope<'a> {
+    pub(super) fn new(txn: &'a Transaction<'a>) -> Self {
+        Self {
+            txn,
+            date: CelTimestamp::from(midnight_utc(txn.date)),
+            postings: OnceLock::new(),
+        }
+    }
+
+    /// Whether this is the view on `txn`.
+    pub(super) fn is_of(&self, txn: &Transaction<'_>) -> bool {
+        std::ptr::addr_eq(self.txn, txn)
+    }
+
+    fn postings(&self) -> &CelList<'a> {
+        self.postings.get_or_init(|| {
+            let list: Vec<Box<dyn Val + 'a>> = self
+                .txn
+                .postings
+                .iter()
+                .map(|posting| Box::new(PostingVal(posting)) as Box<dyn Val + 'a>)
+                .collect();
+            CelList::from(list)
+        })
+    }
+}
+
+/// Resolves the variables of the posting at `index` of `txn`.
+struct PostingScope<'s, 'a> {
+    txn: &'s TxnScope<'a>,
+    index: usize,
+}
+
+impl VariableResolver for PostingScope<'_, '_> {
+    fn resolve<'b>(&'b self, variable: &str) -> Option<CowVal<'b, 'b>> {
+        let posting = &self.txn.txn.postings[self.index];
+        Some(match variable {
+            "date" => CowVal::Borrowed(&self.txn.date),
+            "transaction" | "t" => CowVal::Borrowed(self.txn),
+            _ => posting_field(posting, variable)?,
+        })
+    }
+}
+
+/// Looks up the field of a posting shared by `p.<field>` and the top-level
+/// variables.
+fn posting_field<'b, 'v>(posting: &'v Posting<'v>, field: &str) -> Option<CowVal<'b, 'v>> {
+    Some(match field {
+        "account" => CowVal::owned(CelString::from(posting.account.as_str())),
+        "payee" => CowVal::owned(CelString::from(posting.payee())),
+        "state" => CowVal::owned(state_value(posting.clear_state())),
+        _ => return None,
+    })
+}
+
+static TRANSACTION_TYPE: Type = Type::new_struct_type("okane.Transaction");
+static POSTING_TYPE: Type = Type::new_struct_type("okane.Posting");
+
+fn field_name(field: &dyn Val) -> Result<&str, ExecutionError> {
+    field
+        .downcast_ref::<CelString>()
+        .map(CelString::inner)
+        .ok_or_else(|| ExecutionError::UnexpectedType {
+            got: field.get_type().name().to_string(),
+            want: "string".to_string(),
+        })
+}
+
+impl Indexer for TxnScope<'_> {
+    fn get<'b, 'v>(&'b self, field: &dyn Val) -> Result<CowVal<'b, 'v>, ExecutionError>
+    where
+        Self: 'v,
+    {
+        Ok(match field_name(field)? {
+            "date" => CowVal::Borrowed(&self.date),
+            "payee" => CowVal::owned(CelString::from(self.txn.payee())),
+            "state" => CowVal::owned(state_value(self.txn.clear_state())),
+            "postings" => CowVal::Borrowed(self.postings()),
+            other => return Err(ExecutionError::no_such_key(other)),
+        })
+    }
+
+    fn steal<'v>(self: Box<Self>, field: &dyn Val) -> Result<Box<dyn Val + 'v>, ExecutionError>
+    where
+        Self: 'v,
+    {
+        self.get(field).map(CowVal::into_owned)
+    }
+}
+
+impl Val for TxnScope<'_> {
+    fn get_type(&self) -> &Type {
+        &TRANSACTION_TYPE
+    }
+
+    fn cel_type() -> &'static Type {
+        &TRANSACTION_TYPE
+    }
+
+    fn as_indexer<'b, 'v>(&'b self) -> Option<&'b (dyn Indexer + 'v)>
+    where
+        Self: 'v,
+    {
+        Some(self)
+    }
+
+    fn clone_as_boxed<'v>(&self) -> Box<dyn Val + 'v>
+    where
+        Self: 'v,
+    {
+        Box::new(TxnScope {
+            txn: self.txn,
+            date: self.date.clone(),
+            postings: self.postings.clone(),
+        })
+    }
+}
+
+/// CEL view on a [`Posting`]: an element of `transaction.postings`.
+#[derive(Debug, Clone, Copy)]
+struct PostingVal<'a>(&'a Posting<'a>);
+
+impl Indexer for PostingVal<'_> {
+    fn get<'b, 'v>(&'b self, field: &dyn Val) -> Result<CowVal<'b, 'v>, ExecutionError>
+    where
+        Self: 'v,
+    {
+        let name = field_name(field)?;
+        posting_field(self.0, name).ok_or_else(|| ExecutionError::no_such_key(name))
+    }
+
+    fn steal<'v>(self: Box<Self>, field: &dyn Val) -> Result<Box<dyn Val + 'v>, ExecutionError>
+    where
+        Self: 'v,
+    {
+        self.get(field).map(CowVal::into_owned)
+    }
+}
+
+impl Val for PostingVal<'_> {
+    fn get_type(&self) -> &Type {
+        &POSTING_TYPE
+    }
+
+    fn cel_type() -> &'static Type {
+        &POSTING_TYPE
+    }
+
+    fn as_indexer<'b, 'v>(&'b self) -> Option<&'b (dyn Indexer + 'v)>
+    where
+        Self: 'v,
+    {
+        Some(self)
+    }
+
+    fn clone_as_boxed<'v>(&self) -> Box<dyn Val + 'v>
+    where
+        Self: 'v,
+    {
+        Box::new(*self)
+    }
+}
+
+/// Converts the date into a CEL timestamp, which is a chrono type.
+fn midnight_utc(date: Date) -> DateTime<FixedOffset> {
+    chrono::NaiveDate::from_ymd_opt(
+        date.year().into(),
+        date.month().unsigned_abs().into(),
+        date.day().unsigned_abs().into(),
+    )
+    .expect("every jiff date must be in the range of chrono")
+    .and_time(chrono::NaiveTime::MIN)
+    .and_utc()
+    .fixed_offset()
+}
+
+fn state_value(state: ClearState) -> CelString<'static> {
+    CelString::from(match state {
+        ClearState::Uncleared => "uncleared",
+        ClearState::Cleared => "cleared",
+        ClearState::Pending => "pending",
+    })
+}
+
+/// `date(string)` function: parses `YYYY-MM-DD` into a timestamp at 00:00 UTC.
+fn parse_date(s: std::sync::Arc<String>) -> Result<DateTime<FixedOffset>, ExecutionError> {
+    jiff::fmt::strtime::parse("%Y-%m-%d", s.as_str())
+        .and_then(|tm| tm.to_date())
+        .map(midnight_utc)
+        .map_err(|e| ExecutionError::function_error("date", format!("invalid date {s:?}: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::path::PathBuf;
+
+    use assert_matches::assert_matches;
+    use bumpalo::Bump;
+    use indoc::indoc;
+    use maplit::hashmap;
+    use pretty_assertions::assert_eq;
+
+    use crate::{
+        load,
+        report::{ProcessOptions, ReportContext, process},
+    };
+
+    fn eval_all(input: &str, expr: &str) -> Result<Vec<(String, String)>, FilterError> {
+        let path = PathBuf::from("path/to/file.ledger");
+        let fake = hashmap! { path.clone() => input.as_bytes().to_vec() };
+        let loader: load::Loader<load::FakeFileSystem> = load::Loader::new(path, fake.into());
+        let arena = Bump::new();
+        let mut ctx = ReportContext::new(&arena);
+        let ledger = process(&mut ctx, loader, &ProcessOptions::default()).unwrap();
+        let filter = PostingFilter::new(expr)?;
+        let mut got = Vec::new();
+        for txn in ledger.transactions() {
+            let scope = TxnScope::new(txn);
+            for (i, posting) in txn.postings.iter().enumerate() {
+                if filter.matches(&scope, i)? {
+                    got.push((
+                        posting.payee().to_string(),
+                        posting.account.as_str().to_string(),
+                    ));
+                }
+            }
+        }
+        Ok(got)
+    }
+
+    const INPUT: &str = indoc! {"
+        2024/01/05 * Grocery
+            Expenses:Food              10 CHF
+            Assets:Bank
+
+        2024/02/10 ! Train
+            Expenses:Travel            20 CHF
+            * Assets:Cash
+
+        2024/03/15 Salary
+            Assets:Bank              1000 CHF  ; Payee: Employer
+            Income:Salary
+    "};
+
+    fn pair(payee: &str, account: &str) -> (String, String) {
+        (payee.to_string(), account.to_string())
+    }
+
+    #[test]
+    fn filter_by_date() {
+        assert_eq!(
+            eval_all(
+                INPUT,
+                r#"date >= date("2024-02-01") && date < date("2024-03-01")"#
+            )
+            .unwrap(),
+            vec![
+                pair("Train", "Expenses:Travel"),
+                pair("Train", "Assets:Cash")
+            ]
+        );
+    }
+
+    #[test]
+    fn filter_by_date_accessor() {
+        assert_eq!(
+            eval_all(INPUT, "date.getMonth() == 2").unwrap(),
+            vec![
+                pair("Employer", "Assets:Bank"),
+                pair("Salary", "Income:Salary")
+            ]
+        );
+    }
+
+    #[test]
+    fn filter_by_payee() {
+        assert_eq!(
+            eval_all(INPUT, r#"payee == "Employer""#).unwrap(),
+            vec![pair("Employer", "Assets:Bank")]
+        );
+        assert_eq!(
+            eval_all(INPUT, r#"t.payee == "Salary""#).unwrap(),
+            vec![
+                pair("Employer", "Assets:Bank"),
+                pair("Salary", "Income:Salary")
+            ]
+        );
+    }
+
+    #[test]
+    fn filter_by_state() {
+        // Assets:Cash is marked cleared, overriding the pending transaction.
+        assert_eq!(
+            eval_all(INPUT, r#"state == "cleared""#).unwrap(),
+            vec![
+                pair("Grocery", "Expenses:Food"),
+                pair("Grocery", "Assets:Bank"),
+                pair("Train", "Assets:Cash"),
+            ]
+        );
+        assert_eq!(
+            eval_all(INPUT, r#"transaction.state == "pending""#).unwrap(),
+            vec![
+                pair("Train", "Expenses:Travel"),
+                pair("Train", "Assets:Cash")
+            ]
+        );
+    }
+
+    #[test]
+    fn filter_by_account() {
+        assert_eq!(
+            eval_all(INPUT, r#"account.startsWith("Expenses:")"#).unwrap(),
+            vec![
+                pair("Grocery", "Expenses:Food"),
+                pair("Train", "Expenses:Travel")
+            ]
+        );
+    }
+
+    #[test]
+    fn filter_by_other_postings() {
+        assert_eq!(
+            eval_all(
+                INPUT,
+                r#"account == "Assets:Bank" && t.postings.exists(p, p.account.matches("^Expenses"))"#
+            )
+            .unwrap(),
+            vec![pair("Grocery", "Assets:Bank")]
+        );
+    }
+
+    #[test]
+    fn invalid_syntax() {
+        assert_matches!(PostingFilter::new("payee =="), Err(FilterError::Parse(_)));
+    }
+
+    #[test]
+    fn non_bool_result() {
+        assert_eq!(
+            eval_all(INPUT, "payee"),
+            Err(FilterError::NotBool("string".to_string()))
+        );
+        assert_eq!(
+            eval_all(INPUT, "t"),
+            Err(FilterError::NotBool("okane.Transaction".to_string()))
+        );
+    }
+
+    #[test]
+    fn transaction_fields() {
+        assert_eq!(
+            eval_all(
+                INPUT,
+                r#"has(t.payee) && !has(t.nothing) && size(t.postings) == 2 && t.date == date && t.postings[0].account.startsWith("Expenses:") && t.postings.all(p, has(p.state))"#
+            )
+            .unwrap()
+            .len(),
+            // Every posting but those of Salary, whose first posting is Assets:Bank.
+            4
+        );
+        assert_matches!(eval_all(INPUT, "t.nothing == 1"), Err(FilterError::Eval(_)));
+    }
+
+    #[test]
+    fn unknown_variable() {
+        assert_matches!(eval_all(INPUT, "amount > 0"), Err(FilterError::Eval(_)));
+    }
+
+    #[test]
+    fn invalid_date() {
+        assert_matches!(
+            eval_all(INPUT, r#"date > date("2024/01/01")"#),
+            Err(FilterError::Eval(_))
+        );
+    }
+}

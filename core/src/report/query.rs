@@ -18,6 +18,7 @@ use super::{
     commodity::OwnedCommodity,
     context::ReportContext,
     eval::{Amount, EvalError, Evaluable},
+    filter::{FilterError, PostingFilter, TxnScope},
     price_db::{self, ConversionError, PriceRepository},
     transaction::{Posting, Transaction},
 };
@@ -50,6 +51,8 @@ pub enum QueryError {
     ParseFailed(#[from] parse::ParseError),
     #[error("failed to evaluate the expr")]
     EvalFailed(#[from] OwnedEvalError),
+    #[error("failed to apply the filter")]
+    FilterFailed(#[from] FilterError),
     #[error("commodity {0} not found")]
     CommodityNotFound(OwnedCommodity),
     #[error("cannot convert amount: {0}")]
@@ -73,7 +76,7 @@ pub enum Sort {
 /// Query to drive [`Ledger::register_entries`].
 #[derive(Debug, Default)]
 // TODO: non_exhaustive
-pub struct RegisterQuery<'ctx> {
+pub struct RegisterQuery<'q, 'ctx> {
     /// Select the specified account if specified.
     /// Note this will be changed to a list of regex eventually.
     pub account: AccountFilter<'ctx>,
@@ -85,6 +88,8 @@ pub struct RegisterQuery<'ctx> {
     pub conversion: Option<Conversion<'ctx>>,
     /// Order in which the matching postings are yielded.
     pub sort: Sort,
+    /// Optional CEL filter; only postings it accepts are yielded.
+    pub filter: Option<&'q PostingFilter>,
 }
 
 /// A row of the register report.
@@ -161,17 +166,19 @@ impl DateRange {
 /// Query for [`Ledger::balance()`].
 #[derive(Debug, Default)]
 // TODO: non_exhaustive
-pub struct BalanceQuery<'ctx> {
+pub struct BalanceQuery<'q, 'ctx> {
     /// Select which accounts to include. Defaults to [`AccountFilter::All`]
     /// (every account).
     pub account: AccountFilter<'ctx>,
     pub conversion: Option<Conversion<'ctx>>,
     pub date_range: DateRange,
+    /// Optional CEL filter; only postings it accepts are summed up.
+    pub filter: Option<&'q PostingFilter>,
 }
 
-impl BalanceQuery<'_> {
+impl BalanceQuery<'_, '_> {
     fn require_recompute(&self) -> bool {
-        if !self.date_range.is_bypass() {
+        if !self.date_range.is_bypass() || self.filter.is_some() {
             return true;
         }
         if matches!(&self.conversion, Some(conv) if conv.strategy == ConversionStrategy::Historical)
@@ -230,6 +237,7 @@ impl<'ctx> Ledger<'ctx> {
                 }
                 Transaction {
                     date: txn.date,
+                    details: txn.details,
                     postings: postings.into_boxed_slice(),
                 }
             })
@@ -256,7 +264,7 @@ impl<'ctx> Ledger<'ctx> {
     pub fn register_entries<'a>(
         &'a mut self,
         ctx: &'a ReportContext<'ctx>,
-        query: &RegisterQuery<'ctx>,
+        query: &RegisterQuery<'a, 'ctx>,
     ) -> Result<RegisterEntries<'a, 'ctx>, QueryError> {
         let conversion = match query.conversion {
             None => None,
@@ -294,8 +302,13 @@ impl<'ctx> Ledger<'ctx> {
         Ok(RegisterEntries {
             ctx,
             txns,
+            current_txn: None,
             current: [].iter(),
             account_filter,
+            filter: query.filter.map(|filter| FilterState {
+                filter,
+                scope: None,
+            }),
             date_range: query.date_range,
             conversion,
             price_repos: &mut self.price_repos,
@@ -311,7 +324,7 @@ impl<'ctx> Ledger<'ctx> {
     pub fn balance(
         &mut self,
         ctx: &ReportContext<'ctx>,
-        query: &BalanceQuery<'ctx>,
+        query: &BalanceQuery<'_, 'ctx>,
     ) -> Result<Cow<'_, Balance<'ctx>>, QueryError> {
         let balance = if !query.require_recompute() {
             Cow::Borrowed(&self.raw_balance)
@@ -337,6 +350,7 @@ impl<'ctx> Ledger<'ctx> {
                 &mut self.price_repos,
                 txns,
                 query.conversion,
+                query.filter.map(|filter| (&query.account, filter)),
             )?)
         };
         let balance = match query.conversion {
@@ -481,8 +495,11 @@ impl<'a, 'ctx> Iterator for TxnIter<'a, 'ctx> {
 pub struct RegisterEntries<'a, 'ctx> {
     ctx: &'a ReportContext<'ctx>,
     txns: TxnIter<'a, 'ctx>,
+    /// Transaction of `current`.
+    current_txn: Option<&'a Transaction<'ctx>>,
     current: std::slice::Iter<'a, Posting<'ctx>>,
     account_filter: AccountFilter<'ctx>,
+    filter: Option<FilterState<'a>>,
     date_range: DateRange,
     conversion: Option<Conversion<'ctx>>,
     price_repos: &'a mut PriceRepository<'ctx>,
@@ -495,7 +512,16 @@ pub struct RegisterEntries<'a, 'ctx> {
 }
 
 impl<'a, 'ctx> RegisterEntries<'a, 'ctx> {
-    fn advance_to_next_posting(&mut self) -> Option<&'a Posting<'ctx>> {
+    fn advance_to_next_posting(&mut self) -> Result<Option<&'a Posting<'ctx>>, FilterError> {
+        match self.filter {
+            None => Ok(self.next_account_posting()),
+            Some(_) => self.next_filtered_posting(),
+        }
+    }
+
+    /// Returns the next posting that passes the account filter.
+    #[inline(always)]
+    fn next_account_posting(&mut self) -> Option<&'a Posting<'ctx>> {
         loop {
             if let Some(posting) = self.current.next() {
                 if self.account_filter.is_match(&posting.account) {
@@ -511,6 +537,56 @@ impl<'a, 'ctx> RegisterEntries<'a, 'ctx> {
             self.current = txn.postings.iter();
         }
     }
+
+    /// Returns the next posting that passes both the account filter and
+    /// [`Self::filter`].
+    ///
+    /// Same as [`Self::next_account_posting`] plus the filter, kept apart so
+    /// that the unfiltered loop stays as tight as it can be.
+    #[inline(never)]
+    fn next_filtered_posting(&mut self) -> Result<Option<&'a Posting<'ctx>>, FilterError> {
+        let filter = self.filter.as_mut().expect("called with a filter");
+        loop {
+            if let Some(posting) = self.current.next() {
+                if !self.account_filter.is_match(&posting.account) {
+                    continue;
+                }
+                let txn = self.current_txn.expect("set with current");
+                let index = txn.postings.len() - self.current.len() - 1;
+                if filter.matches(txn, index)? {
+                    return Ok(Some(posting));
+                }
+                continue;
+            }
+            let Some(txn) = self.txns.next() else {
+                return Ok(None);
+            };
+            if !self.date_range.contains(txn.date) {
+                continue;
+            }
+            self.current_date = txn.date;
+            self.current_txn = Some(txn);
+            self.current = txn.postings.iter();
+        }
+    }
+}
+
+/// [`PostingFilter`] applied by [`RegisterEntries`], with the CEL view on
+/// the last transaction it saw.
+struct FilterState<'a> {
+    filter: &'a PostingFilter,
+    scope: Option<TxnScope<'a>>,
+}
+
+impl<'a> FilterState<'a> {
+    /// Returns whether the posting at `index` of `txn` matches.
+    fn matches(&mut self, txn: &'a Transaction<'a>, index: usize) -> Result<bool, FilterError> {
+        let scope = match &mut self.scope {
+            Some(scope) if scope.is_of(txn) => scope,
+            scope => scope.insert(TxnScope::new(txn)),
+        };
+        self.filter.matches(scope, index)
+    }
 }
 
 impl<'a, 'ctx, 'lend> FallibleLending<'lend> for RegisterEntries<'a, 'ctx> {
@@ -523,7 +599,7 @@ impl<'a, 'ctx> FallibleLender for RegisterEntries<'a, 'ctx> {
     check_covariance_fallible!();
 
     fn next(&mut self) -> Result<Option<lender::FallibleLend<'_, Self>>, Self::Error> {
-        let Some(posting) = self.advance_to_next_posting() else {
+        let Some(posting) = self.advance_to_next_posting()? else {
             return Ok(None);
         };
         self.current_amount = match self.conversion {
@@ -547,7 +623,7 @@ impl<'a, 'ctx> FallibleLender for RegisterEntries<'a, 'ctx> {
         self.total += self.current_amount.as_ref();
         Ok(Some(RegisterEntry {
             date: self.current_date,
-            payee: posting.payee,
+            payee: posting.payee(),
             account: posting.account,
             amount: &self.current_amount,
             total: &self.total,
@@ -584,29 +660,76 @@ fn compute_balance<'a, 'ctx>(
     price_repos: &mut PriceRepository<'ctx>,
     txns: TxnIter<'a, 'ctx>,
     conversion: Option<Conversion<'ctx>>,
+    filter: Option<(&AccountFilter<'ctx>, &PostingFilter)>,
 ) -> Result<Balance<'ctx>, QueryError> {
+    if let Some((account, filter)) = filter {
+        return compute_filtered_balance(ctx, price_repos, txns, conversion, account, filter);
+    }
     let mut bal = Balance::default();
     for txn in txns {
         for posting in txn.postings.iter() {
-            let delta = match conversion {
-                Some(Conversion {
-                    strategy: ConversionStrategy::Historical,
-                    target,
-                }) => Cow::Owned(
-                    price_db::convert_amount(ctx, price_repos, &posting.amount, target, txn.date)
-                        .map_err(QueryError::CommodityConversionFailure)?,
-                ),
-                None
-                | Some(Conversion {
-                    strategy: ConversionStrategy::UpToDate { .. },
-                    ..
-                }) => Cow::Borrowed(&posting.amount),
-            };
-            bal.add_amount(posting.account, delta.into_owned());
+            add_posting(ctx, price_repos, &mut bal, conversion, txn.date, posting)?;
         }
     }
     bal.round(ctx);
     Ok(bal)
+}
+
+/// [`compute_balance`] for the postings of `account` that `filter` accepts.
+///
+/// The account filter goes first, so that `filter` sees the same postings as
+/// in [`Ledger::register_entries`].
+#[cold]
+fn compute_filtered_balance<'a, 'ctx>(
+    ctx: &ReportContext<'ctx>,
+    price_repos: &mut PriceRepository<'ctx>,
+    txns: TxnIter<'a, 'ctx>,
+    conversion: Option<Conversion<'ctx>>,
+    account: &AccountFilter<'ctx>,
+    filter: &PostingFilter,
+) -> Result<Balance<'ctx>, QueryError> {
+    let mut bal = Balance::default();
+    for txn in txns {
+        let mut scope = None;
+        for (i, posting) in txn.postings.iter().enumerate() {
+            if !account.is_match(&posting.account)
+                || !filter.matches(scope.get_or_insert_with(|| TxnScope::new(txn)), i)?
+            {
+                continue;
+            }
+            add_posting(ctx, price_repos, &mut bal, conversion, txn.date, posting)?;
+        }
+    }
+    bal.round(ctx);
+    Ok(bal)
+}
+
+/// Adds the amount of the posting into `bal`, converted if requested.
+#[inline(always)]
+fn add_posting<'ctx>(
+    ctx: &ReportContext<'ctx>,
+    price_repos: &mut PriceRepository<'ctx>,
+    bal: &mut Balance<'ctx>,
+    conversion: Option<Conversion<'ctx>>,
+    date: Date,
+    posting: &Posting<'ctx>,
+) -> Result<(), QueryError> {
+    let delta = match conversion {
+        Some(Conversion {
+            strategy: ConversionStrategy::Historical,
+            target,
+        }) => Cow::Owned(
+            price_db::convert_amount(ctx, price_repos, &posting.amount, target, date)
+                .map_err(QueryError::CommodityConversionFailure)?,
+        ),
+        None
+        | Some(Conversion {
+            strategy: ConversionStrategy::UpToDate { .. },
+            ..
+        }) => Cow::Borrowed(&posting.amount),
+    };
+    bal.add_amount(posting.account, delta.into_owned());
+    Ok(())
 }
 
 /// Describes which accounts to include in a query.
@@ -874,6 +997,7 @@ mod tests {
                         target: jpy,
                     }),
                     date_range: DateRange::default(),
+                    filter: None,
                 },
             )
             .unwrap();
@@ -962,6 +1086,7 @@ mod tests {
                         target: jpy,
                     }),
                     date_range: DateRange::default(),
+                    filter: None,
                 },
             )
             .unwrap();
@@ -1042,6 +1167,7 @@ mod tests {
                         start: Some(date(2024, 1, 5)),
                         end: Some(date(2024, 1, 9)),
                     },
+                    filter: None,
                 },
             )
             .unwrap();
@@ -1063,6 +1189,87 @@ mod tests {
     }
 
     #[test]
+    fn balance_cel_filter() {
+        let arena = Bump::new();
+        let (ctx, mut ledger) = create_ledger(&arena);
+        let jpy = ctx.commodities.resolve("JPY").unwrap();
+
+        let filter = PostingFilter::new(
+            r#"date.getFullYear() == 2025 || payee == "Ramen" && account.startsWith("Expenses:")"#,
+        )
+        .unwrap();
+        let got = ledger
+            .balance(
+                &ctx,
+                &BalanceQuery {
+                    filter: Some(&filter),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let want: Balance = [
+            (
+                ctx.account("Expenses:Food Fight").unwrap(),
+                Amount::from_value(jpy, dec!(1000)),
+            ),
+            (
+                ctx.account("Assets:J 銀行:普通").unwrap(),
+                Amount::from_value(jpy, dec!(-1000)),
+            ),
+            (
+                ctx.account("Expenses:Food:Ramen").unwrap(),
+                Amount::from_value(jpy, dec!(650)),
+            ),
+        ]
+        .into_iter()
+        .collect();
+
+        assert_eq!(want.into_vec(), got.into_owned().into_vec());
+    }
+
+    /// Like `register`, `balance` applies the account filter before the CEL
+    /// filter, so the latter never sees the postings of other accounts.
+    #[test]
+    fn balance_cel_filter_after_account_filter() {
+        let arena = Bump::new();
+        let (ctx, mut ledger) = create_ledger(&arena);
+        // Fails on any posting of an account not under Assets.
+        let filter = PostingFilter::new(r#"account.startsWith("Assets:") || t.nothing"#).unwrap();
+        let got = ledger
+            .balance(
+                &ctx,
+                &BalanceQuery {
+                    account: AccountFilter::from_regex_patterns(&ctx, &["^Assets"]).unwrap(),
+                    filter: Some(&filter),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .into_owned();
+        let want = ledger
+            .balance(
+                &ctx,
+                &BalanceQuery {
+                    account: AccountFilter::from_regex_patterns(&ctx, &["^Assets"]).unwrap(),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .into_owned();
+        assert_eq!(want.into_vec(), got.into_vec());
+
+        let got = ledger.balance(
+            &ctx,
+            &BalanceQuery {
+                filter: Some(&filter),
+                ..Default::default()
+            },
+        );
+        assert_matches!(got, Err(QueryError::FilterFailed(FilterError::Eval(_))));
+    }
+
+    #[test]
     fn balance_with_account_filter() {
         let arena = Bump::new();
         let (ctx, mut ledger) = create_ledger(&arena);
@@ -1077,6 +1284,7 @@ mod tests {
                     account: AccountFilter::from_regex_patterns(&ctx, &["^Assets"]).unwrap(),
                     conversion: None,
                     date_range: DateRange::default(),
+                    filter: None,
                 },
             )
             .unwrap()
@@ -1161,6 +1369,7 @@ mod tests {
                         date_range: DateRange::default(),
                         conversion: None,
                         sort: Sort::Original,
+                        filter: None,
                     },
                 )
                 .unwrap(),
@@ -1221,6 +1430,7 @@ mod tests {
                         },
                         conversion: None,
                         sort: Sort::Original,
+                        filter: None,
                     },
                 )
                 .unwrap(),
@@ -1250,6 +1460,69 @@ mod tests {
     }
 
     #[test]
+    fn register_entries_cel_filter() {
+        let arena = Bump::new();
+        let (ctx, mut ledger) = create_ledger(&arena);
+        let chf = ctx.commodities.resolve("CHF").unwrap();
+
+        let bank = ctx.account("Assets:CH Bank").unwrap();
+        // CH Bank postings of transactions that also have a food expense.
+        let filter = PostingFilter::new(
+            r#"account == "Assets:CH Bank" && t.postings.exists(p, p.account.startsWith("Expenses:Food:") || p.account == "Expenses:Food")"#,
+        )
+        .unwrap();
+        let got = collect_register(
+            ledger
+                .register_entries(
+                    &ctx,
+                    &RegisterQuery {
+                        filter: Some(&filter),
+                        ..Default::default()
+                    },
+                )
+                .unwrap(),
+        )
+        .unwrap();
+
+        let want = vec![
+            (
+                date(2024, 1, 20),
+                "Restaurant".to_string(),
+                bank,
+                Amount::from_value(chf, dec!(-141.96)),
+                Amount::from_value(chf, dec!(-141.96)),
+            ),
+            (
+                date(2026, 1, 30),
+                "Ramen".to_string(),
+                bank,
+                Amount::from_value(chf, dec!(-3.25)),
+                Amount::from_value(chf, dec!(-145.21)),
+            ),
+        ];
+        assert_eq!(want, got);
+    }
+
+    #[test]
+    fn register_entries_cel_filter_error() {
+        let arena = Bump::new();
+        let (ctx, mut ledger) = create_ledger(&arena);
+        let filter = PostingFilter::new("payee").unwrap();
+        let got = collect_register(
+            ledger
+                .register_entries(
+                    &ctx,
+                    &RegisterQuery {
+                        filter: Some(&filter),
+                        ..Default::default()
+                    },
+                )
+                .unwrap(),
+        );
+        assert_matches!(got, Err(QueryError::FilterFailed(FilterError::NotBool(_))));
+    }
+
+    #[test]
     fn register_entries_unknown_account_is_empty() {
         let arena = Bump::new();
         let (ctx, mut ledger) = create_ledger(&arena);
@@ -1263,6 +1536,7 @@ mod tests {
                         date_range: DateRange::default(),
                         conversion: None,
                         sort: Sort::Original,
+                        filter: None,
                     },
                 )
                 .unwrap(),
@@ -1297,6 +1571,7 @@ mod tests {
                             target: jpy,
                         }),
                         sort: Sort::Original,
+                        filter: None,
                     },
                 )
                 .unwrap(),
@@ -1342,6 +1617,7 @@ mod tests {
                         target: jpy,
                     }),
                     sort: Sort::Original,
+                    filter: None,
                 },
             )
             .err()

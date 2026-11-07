@@ -28,7 +28,7 @@ mod search;
 mod testing;
 
 pub use app::App;
-pub use options::QueryOptions;
+pub use options::{QueryFilter, QueryOptions};
 
 use bumpalo::Bump;
 use okane_core::load;

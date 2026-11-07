@@ -24,7 +24,7 @@ use lender::FallibleLender;
 use okane_core::{
     load::{self, LoadError},
     report::{
-        self, ProcessOptions, ReportContext,
+        self, PostingFilter, ProcessOptions, ReportContext,
         query::{
             AccountFilter, BalanceQuery, Conversion, ConversionStrategy, DateRange, Ledger,
             RegisterQuery, Sort,
@@ -79,6 +79,19 @@ fn middle20() -> DateRange {
         end: Some(end),
     }
 }
+
+/// Compiles the `--filter` expression for the whole bench run.
+fn cel_filter(expr: &str) -> &'static PostingFilter {
+    leak(PostingFilter::new(expr).expect("bench filter must compile"))
+}
+
+/// Accepts the postings of the expense accounts, looking at the posting only.
+const CEL_ACCOUNT: &str = r#"account.startsWith("Expenses:")"#;
+
+/// Accepts the asset postings of transactions paying salary, looking at the
+/// other postings of the transaction.
+const CEL_POSTINGS: &str =
+    r#"account.startsWith("Assets:") && t.postings.exists(p, p.account == "Income:Salary")"#;
 
 fn historical(ctx: &ReportContext<'static>) -> Option<Conversion<'static>> {
     Some(Conversion {
@@ -137,9 +150,10 @@ enum BalanceCase {
     ConversionUpToDate,
     ConversionHistorical,
     ConversionHistoricalPriceDb,
+    CelAccount,
 }
 
-fn setup_balance(case: BalanceCase) -> (&'static mut Processed, BalanceQuery<'static>) {
+fn setup_balance(case: BalanceCase) -> (&'static mut Processed, BalanceQuery<'static, 'static>) {
     let p = processed(matches!(case, BalanceCase::ConversionHistoricalPriceDb));
     let mut query = BalanceQuery::default();
     match case {
@@ -158,6 +172,7 @@ fn setup_balance(case: BalanceCase) -> (&'static mut Processed, BalanceQuery<'st
         BalanceCase::ConversionHistorical | BalanceCase::ConversionHistoricalPriceDb => {
             query.conversion = historical(&p.ctx)
         }
+        BalanceCase::CelAccount => query.filter = Some(cel_filter(CEL_ACCOUNT)),
     }
     (p, query)
 }
@@ -167,8 +182,9 @@ fn setup_balance(case: BalanceCase) -> (&'static mut Processed, BalanceQuery<'st
 #[bench::conversion_up_to_date(args = (BalanceCase::ConversionUpToDate), setup = setup_balance)]
 #[bench::conversion_historical(args = (BalanceCase::ConversionHistorical), setup = setup_balance)]
 #[bench::conversion_historical_pricedb(args = (BalanceCase::ConversionHistoricalPriceDb), setup = setup_balance)]
+#[bench::cel_account(args = (BalanceCase::CelAccount), setup = setup_balance)]
 fn balance(
-    (p, query): (&'static mut Processed, BalanceQuery<'static>),
+    (p, query): (&'static mut Processed, BalanceQuery<'static, 'static>),
 ) -> &'static Cow<'static, report::Balance<'static>> {
     black_box(leak(
         p.ledger
@@ -189,9 +205,11 @@ enum RegisterCase {
     ConversionHistoricalPriceDb,
     SortDateCold,
     SortDateWarm,
+    CelAccount,
+    CelPostings,
 }
 
-fn setup_register(case: RegisterCase) -> (&'static mut Processed, RegisterQuery<'static>) {
+fn setup_register(case: RegisterCase) -> (&'static mut Processed, RegisterQuery<'static, 'static>) {
     let p = processed(matches!(case, RegisterCase::ConversionHistoricalPriceDb));
     let mut query = RegisterQuery::default();
     match case {
@@ -214,11 +232,13 @@ fn setup_register(case: RegisterCase) -> (&'static mut Processed, RegisterQuery<
             query.sort = Sort::Date;
             count_register(p, &query);
         }
+        RegisterCase::CelAccount => query.filter = Some(cel_filter(CEL_ACCOUNT)),
+        RegisterCase::CelPostings => query.filter = Some(cel_filter(CEL_POSTINGS)),
     }
     (p, query)
 }
 
-fn count_register(p: &mut Processed, query: &RegisterQuery<'static>) -> u64 {
+fn count_register(p: &mut Processed, query: &RegisterQuery<'static, 'static>) -> u64 {
     let mut entries = p
         .ledger
         .register_entries(&p.ctx, query)
@@ -242,7 +262,9 @@ fn count_register(p: &mut Processed, query: &RegisterQuery<'static>) -> u64 {
 #[bench::conversion_historical_pricedb(args = (RegisterCase::ConversionHistoricalPriceDb), setup = setup_register)]
 #[bench::sort_date_cold(args = (RegisterCase::SortDateCold), setup = setup_register)]
 #[bench::sort_date_warm(args = (RegisterCase::SortDateWarm), setup = setup_register)]
-fn register((p, query): (&'static mut Processed, RegisterQuery<'static>)) -> u64 {
+#[bench::cel_account(args = (RegisterCase::CelAccount), setup = setup_register)]
+#[bench::cel_postings(args = (RegisterCase::CelPostings), setup = setup_register)]
+fn register((p, query): (&'static mut Processed, RegisterQuery<'static, 'static>)) -> u64 {
     black_box(count_register(p, &query))
 }
 

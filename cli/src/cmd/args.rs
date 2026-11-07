@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use clap::{Args, Subcommand};
 use jiff::civil::Date;
 
-use okane_core::report::query;
+use okane_core::report::{PostingFilter, query};
 
 use super::config::{Config, ReportTable};
 use super::{
@@ -383,6 +383,9 @@ struct BalanceArgs {
     #[command(flatten)]
     eval_options: EvalOptionsArgs,
 
+    #[command(flatten)]
+    filter: FilterArgs,
+
     /// Path to the Ledger file.
     ///
     /// Defaults to `source` in the config file.
@@ -408,6 +411,7 @@ impl BalanceArgs {
     fn with_config(self, config: &Config) -> Self {
         Self {
             eval_options: self.eval_options.with_config(&config.balance()),
+            filter: self.filter.with_config(config.balance().filter),
             file: self.file.or_else(|| config.source.clone()),
             account: self.account,
         }
@@ -416,6 +420,7 @@ impl BalanceArgs {
     fn build(mut self) -> Result<BalanceCmd, InvalidFlagError> {
         Ok(BalanceCmd {
             eval_options: self.eval_options.build()?,
+            filter: self.filter.build()?,
             source: report_file(self.file, &mut self.account)?,
             account: self.account,
         })
@@ -428,6 +433,9 @@ struct UiArgs {
     eval_options: EvalOptionsArgs,
 
     #[command(flatten)]
+    filter: FilterArgs,
+
+    #[command(flatten)]
     file: LedgerFileArgs,
 }
 
@@ -435,6 +443,7 @@ impl UiArgs {
     fn with_config(self, config: &Config) -> Self {
         Self {
             eval_options: self.eval_options.with_config(&config.ui()),
+            filter: self.filter.with_config(config.ui().filter),
             file: self.file.with_config(config),
         }
     }
@@ -442,6 +451,7 @@ impl UiArgs {
     fn build(self) -> Result<UiCmd, InvalidFlagError> {
         Ok(UiCmd {
             eval_options: self.eval_options.build()?,
+            filter: self.filter.build()?,
             source: self.file.build()?,
         })
     }
@@ -451,6 +461,9 @@ impl UiArgs {
 struct RegisterArgs {
     #[command(flatten)]
     eval_options: EvalOptionsArgs,
+
+    #[command(flatten)]
+    filter: FilterArgs,
 
     /// Sort order for the register rows.
     ///
@@ -485,6 +498,7 @@ impl RegisterArgs {
     fn with_config(self, config: &Config) -> Self {
         Self {
             eval_options: self.eval_options.with_config(&config.register().report),
+            filter: self.filter.with_config(config.register().report.filter),
             sort: self.sort.or_else(|| config.register().sort),
             file: self.file.or_else(|| config.source.clone()),
             account: self.account,
@@ -494,10 +508,47 @@ impl RegisterArgs {
     fn build(mut self) -> Result<RegisterCmd, InvalidFlagError> {
         Ok(RegisterCmd {
             eval_options: self.eval_options.build()?,
+            filter: self.filter.build()?,
             sort: self.sort.unwrap_or_default(),
             source: report_file(self.file, &mut self.account)?,
             account: self.account,
         })
+    }
+}
+
+/// `--filter` of `balance`, `register` and `ui`.
+#[derive(Args, Debug)]
+struct FilterArgs {
+    /// Only include postings for which this CEL expression is true.
+    ///
+    /// Variables: `date`, `payee`, `state` ("cleared", "pending" or
+    /// "uncleared") and `account` of the posting, and `transaction` (alias
+    /// `t`) with `date`, `payee`, `state` and `postings`. Each element of
+    /// `postings` has `account`, `payee` and `state`.
+    /// Use `date("YYYY-MM-DD")` to compare dates. Note that, as in CEL,
+    /// `date.getMonth()` counts from 0 for January.
+    ///
+    /// Defaults to `filter` in the config file.
+    ///
+    /// Example: `--filter 't.postings.exists(p, p.account.startsWith("Expenses:Travel"))'`
+    #[arg(long, value_name = "EXPR")]
+    filter: Option<String>,
+}
+
+impl FilterArgs {
+    /// Takes `filter` from the config file unless `--filter` was given.
+    fn with_config(self, filter: Option<String>) -> Self {
+        Self {
+            filter: self.filter.or(filter),
+        }
+    }
+
+    fn build(self) -> Result<Option<PostingFilter>, InvalidFlagError> {
+        self.filter
+            .map(|expr| {
+                PostingFilter::new(&expr).map_err(|e| InvalidFlagError(format!("--filter: {e}")))
+            })
+            .transpose()
     }
 }
 
@@ -769,6 +820,39 @@ mod tests {
         let expected = "invalid flag: no Ledger file given; pass it with --file, or set `source` in the config file";
         assert_eq!(build(&["balance"]).unwrap_err().to_string(), expected);
         assert_eq!(build(&["accounts"]).unwrap_err().to_string(), expected);
+    }
+
+    /// `filter` in the config applies unless `--filter` is given, and an
+    /// invalid one in the config fails the build like the flag.
+    #[test]
+    fn filter_comes_from_flag_then_config() {
+        let config = Config::builder()
+            .report(ReportTable {
+                filter: Some(r#"payee == "Rent""#.to_owned()),
+                ..Default::default()
+            })
+            .register(config::RegisterTable {
+                report: ReportTable {
+                    filter: Some("(".to_owned()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .build();
+        let cmd = balance(build_with(&["balance", "-f", "x.ledger"], &config));
+        assert!(cmd.filter.is_some());
+        let cmd = balance(build(&["balance", "-f", "x.ledger"]));
+        assert!(cmd.filter.is_none());
+
+        let err = build_with(&["register", "-f", "x.ledger"], &config).unwrap_err();
+        assert!(err.to_string().contains("--filter"), "{err}");
+        let cmd = build_with(&["register", "-f", "x.ledger", "--filter", "true"], &config);
+        let cmd = assert_matches!(cmd, Ok(Command::Register(cmd)) => cmd);
+        assert!(cmd.filter.is_some());
+
+        let cmd = build_with(&["ui", "-f", "x.ledger"], &config);
+        let cmd = assert_matches!(cmd, Ok(Command::Ui(cmd)) => cmd);
+        assert!(cmd.filter.is_some());
     }
 
     #[test]

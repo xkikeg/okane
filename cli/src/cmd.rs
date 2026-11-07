@@ -19,7 +19,7 @@ use bumpalo::Bump;
 use jiff::civil::Date;
 
 use lender::FallibleLender;
-use okane_core::report::query;
+use okane_core::report::{PostingFilter, query};
 use okane_core::syntax::Separation;
 use okane_core::syntax::display::DisplayContext;
 use okane_core::syntax::plain::LedgerEntry;
@@ -334,6 +334,7 @@ impl TagsCmd {
 #[derive(Debug)]
 pub struct BalanceCmd {
     eval_options: EvalOptions,
+    filter: Option<PostingFilter>,
     source: PathBuf,
     /// Account patterns to report; empty for every account.
     account: Vec<String>,
@@ -359,6 +360,7 @@ impl BalanceCmd {
             account,
             conversion: self.eval_options.to_conversion(&ctx)?,
             date_range: self.eval_options.date_range,
+            filter: self.filter.as_ref(),
         };
         for (account, amount) in ledger.balance(&ctx, &query)?.into_owned().into_vec() {
             writeln!(
@@ -375,6 +377,7 @@ impl BalanceCmd {
 #[derive(Debug)]
 pub struct UiCmd {
     eval_options: EvalOptions,
+    filter: Option<PostingFilter>,
     source: PathBuf,
 }
 
@@ -385,7 +388,10 @@ impl UiCmd {
         // here borrows it.
         let config = ui::report::SessionConfig::new(
             load::new_loader(self.source.clone()),
-            self.eval_options.to_query_options(),
+            ui::report::QueryOptions {
+                filter: self.filter.map(ui::report::QueryFilter::new),
+                ..self.eval_options.to_query_options()
+            },
         );
         let mut arena = Bump::new();
         ui::report::run_ui(&mut arena, self.source.display().to_string(), &config)
@@ -422,6 +428,7 @@ impl From<SortKey> for query::Sort {
 #[derive(Debug)]
 pub struct RegisterCmd {
     eval_options: EvalOptions,
+    filter: Option<PostingFilter>,
     sort: SortKey,
     source: PathBuf,
     /// Account patterns to report; empty for every account.
@@ -448,6 +455,7 @@ impl RegisterCmd {
             date_range: self.eval_options.date_range,
             conversion: self.eval_options.to_conversion(&ctx)?,
             sort: self.sort.into(),
+            filter: self.filter.as_ref(),
         };
         let mut entries = ledger.register_entries(&ctx, &query)?;
         while let Some(entry) = entries.next()? {
@@ -550,6 +558,7 @@ impl EvalOptions {
             today: self.today,
             start: self.date_range.start,
             end: self.date_range.end,
+            filter: None,
         }
     }
 
