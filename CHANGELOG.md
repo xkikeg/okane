@@ -13,6 +13,11 @@
 
 ### Changed
 
+* Reports (`balance`, `register`, `ui`) now reject a transaction or posting that has the same tag
+  twice, such as `; :trip:` and `; trip: Kyoto`, or a transaction tag already given by an enclosing
+  `apply tag`. A posting may still carry a tag its transaction has; the posting's value is meant to
+  take precedence (https://github.com/xkikeg/okane/issues/619).
+
 ### Fixed
 
 ## [0.22.0] - 2026-12-07
