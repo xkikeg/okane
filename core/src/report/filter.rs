@@ -43,6 +43,12 @@
 //! posting is rejected if the whole expression is unknown. `partial()` should
 //! wrap the final amount, as in `partial(-amount)`: a partial amount only
 //! compares.
+//!
+//! `convert(amount, "JPY")` converts an amount into the commodity, with the
+//! rate as of the transaction date. `convert(amount, "JPY", date("2024-01-31"))`
+//! takes the rate as of the given date instead. The result has the single
+//! commodity, so it's always ordered against an amount of that commodity.
+//! A commodity or a rate that isn't found is an error.
 //! Note that CEL's `getMonth()` counts from 0 (January) and `getDate()`
 //! from 1, so `date.getMonth() == 0` is January.
 //!
@@ -55,6 +61,7 @@
 //! `tags` is a view on the [`TagSet`] in the arena too.
 
 mod amount;
+mod convert;
 
 use std::{
     cmp::Ordering,
@@ -77,10 +84,12 @@ use jiff::civil::Date;
 
 use crate::syntax::ClearState;
 
-use amount::AmountVal;
-pub(super) use amount::CommodityNames;
+use amount::{AmountVal, CommodityNames};
+use convert::{Rates, TxnRates};
 
 use super::{
+    context::ReportContext,
+    price_db::PriceRepository,
     tag_set::TagSet,
     transaction::{Posting, Transaction},
 };
@@ -123,6 +132,7 @@ impl PostingFilter {
         let mut root = Context::with_env(Arc::clone(&ENV));
         root.add_function("date", parse_date)
             .expect("date() must not conflict with the standard library");
+        convert::register(&mut root);
         Ok(Self {
             source: source.to_string(),
             program,
@@ -139,13 +149,26 @@ impl PostingFilter {
     // Kept out of line, so that the loops calling it stay tight when no
     // filter is given.
     #[inline(never)]
-    pub(super) fn matches(&self, txn: &TxnScope<'_>, index: usize) -> Result<bool, FilterError> {
+    pub(super) fn matches<'ctx>(
+        &self,
+        report_ctx: &ReportContext<'ctx>,
+        price_repos: &mut PriceRepository<'ctx>,
+        txn: &TxnScope<'_>,
+        index: usize,
+    ) -> Result<bool, FilterError> {
         let scope = PostingScope { txn, index };
         // Context is covariant over the lifetime of the values it holds.
         let root: &Context<'_, '_> = &self.root;
         let mut ctx = root.new_inner_scope();
         ctx.set_variable_resolver(&scope);
-        let eval = || Value::resolve_val(self.program.expression(), &ctx);
+        let mut eval = || loop {
+            let result = Value::resolve_val(self.program.expression(), &ctx);
+            // convert() missed a rate. Even if the evaluation went on without
+            // it, the outcome may differ once the rate is there.
+            if !txn.rates.rates().resolve_pending(report_ctx, price_repos) {
+                break result;
+            }
+        };
         let result = match eval() {
             Ok(result) => result,
             Err(e) if amount::is_unknown_comparison(&e) => {
@@ -153,7 +176,7 @@ impl PostingFilter {
                 // fail, so a real error may hide behind the unknown. Resolve
                 // the unknowns both ways to surface it.
                 for ordering in [Ordering::Less, Ordering::Greater] {
-                    if let Err(e) = amount::with_unknown_as(ordering, eval) {
+                    if let Err(e) = amount::with_unknown_as(ordering, &mut eval) {
                         return Err(FilterError::Eval(e.to_string()));
                     }
                 }
@@ -179,6 +202,22 @@ static ENV: LazyLock<Arc<Env>> = LazyLock::new(|| {
     Arc::new(env)
 });
 
+/// What the CEL views share through a query.
+#[derive(Debug)]
+pub(super) struct QueryScope<'a> {
+    commodities: CommodityNames<'a>,
+    rates: Rates,
+}
+
+impl<'a> QueryScope<'a> {
+    pub(super) fn new(ctx: &ReportContext<'a>) -> Self {
+        Self {
+            commodities: CommodityNames::new(&ctx.commodities),
+            rates: Rates::default(),
+        }
+    }
+}
+
 /// CEL view on a [`Transaction`], shared by all its postings.
 ///
 /// It's the value of `transaction`, and cheap to build: the `postings` list
@@ -186,15 +225,17 @@ static ENV: LazyLock<Arc<Env>> = LazyLock::new(|| {
 #[derive(Debug)]
 pub(super) struct TxnScope<'a> {
     commodities: CommodityNames<'a>,
+    rates: TxnRates,
     txn: &'a Transaction<'a>,
     date: CelTimestamp,
     postings: OnceLock<CelList<'a>>,
 }
 
 impl<'a> TxnScope<'a> {
-    pub(super) fn new(commodities: &CommodityNames<'a>, txn: &'a Transaction<'a>) -> Self {
+    pub(super) fn new(query: &QueryScope<'a>, txn: &'a Transaction<'a>) -> Self {
         Self {
-            commodities: commodities.clone(),
+            commodities: query.commodities.clone(),
+            rates: TxnRates::new(&query.rates, txn.date),
             txn,
             date: CelTimestamp::from(midnight_utc(txn.date)),
             postings: OnceLock::new(),
@@ -233,6 +274,7 @@ impl VariableResolver for PostingScope<'_, '_> {
         Some(match variable {
             "date" => CowVal::Borrowed(&self.txn.date),
             "transaction" | "t" => CowVal::Borrowed(self.txn),
+            convert::RATES_VARIABLE => CowVal::Borrowed(&self.txn.rates),
             _ => posting_field(&self.txn.commodities, posting, variable)?,
         })
     }
@@ -313,6 +355,7 @@ impl Val for TxnScope<'_> {
     {
         Box::new(TxnScope {
             commodities: self.commodities.clone(),
+            rates: self.rates.clone(),
             txn: self.txn,
             date: self.date.clone(),
             postings: self.postings.clone(),
@@ -493,6 +536,19 @@ impl Val for TagsVal<'_> {
     }
 }
 
+/// Date of a CEL timestamp, in its own offset: the inverse of [`midnight_utc`].
+fn timestamp_date(timestamp: &DateTime<FixedOffset>) -> Result<Date, jiff::Error> {
+    use chrono::Datelike;
+    let date = timestamp.date_naive();
+    // Out-of-range values fail in Date::new.
+    Date::new(
+        i16::try_from(date.year()).unwrap_or(i16::MAX),
+        // month() and day() are at most 12 and 31.
+        date.month() as i8,
+        date.day() as i8,
+    )
+}
+
 /// Converts the date into a CEL timestamp, which is a chrono type.
 fn midnight_utc(date: Date) -> DateTime<FixedOffset> {
     chrono::NaiveDate::from_ymd_opt(
@@ -545,14 +601,14 @@ mod tests {
         let loader: load::Loader<load::FakeFileSystem> = load::Loader::new(path, fake.into());
         let arena = Bump::new();
         let mut ctx = ReportContext::new(&arena);
-        let ledger = process(&mut ctx, loader, &ProcessOptions::default()).unwrap();
+        let mut ledger = process(&mut ctx, loader, &ProcessOptions::default()).unwrap();
         let filter = PostingFilter::new(expr)?;
-        let commodities = CommodityNames::new(&ctx.commodities);
+        let query = QueryScope::new(&ctx);
         let mut got = Vec::new();
-        for txn in ledger.transactions() {
-            let scope = TxnScope::new(&commodities, txn);
+        for txn in &ledger.transactions {
+            let scope = TxnScope::new(&query, txn);
             for (i, posting) in txn.postings.iter().enumerate() {
-                if filter.matches(&scope, i)? {
+                if filter.matches(&ctx, &mut ledger.price_repos, &scope, i)? {
                     got.push((
                         posting.payee().to_string(),
                         posting.account.as_str().to_string(),
@@ -924,6 +980,156 @@ mod tests {
         assert_eq!(
             eval_all(MULTI, r#"partial(amount) == amount("20 USD")"#).unwrap(),
             vec![pair("Book", "Expenses:Book")]
+        );
+    }
+
+    const PRICED: &str = indoc! {"
+        commodity JPY
+            alias Yen
+
+        2024/05/01 Rate
+            Equity:Rate                  0 USD @ 150 JPY
+            Equity:Rate                  0 JPY
+
+        2024/06/01 Rate
+            Equity:Rate                  0 USD @ 160 JPY
+            Equity:Rate                  0 JPY
+
+        2024/05/10 Book
+            Expenses:Book               20 USD
+            Assets:USD
+
+        2024/05/20 Coffee
+            Expenses:Food              500 JPY
+            Assets:JPY
+
+        2024/06/10 Hotel
+            Expenses:Travel             20 USD
+            Assets:USD
+    "};
+
+    #[test]
+    fn convert_uses_transaction_date() {
+        // 20 USD is 3,000 JPY in May, and 3,200 JPY in June.
+        assert_eq!(
+            eval_all(PRICED, r#"convert(amount, "JPY") > amount("3,100 JPY")"#).unwrap(),
+            vec![pair("Hotel", "Expenses:Travel")]
+        );
+        assert_eq!(
+            eval_all(PRICED, r#"convert(amount, "JPY") == amount("3,000 JPY")"#).unwrap(),
+            vec![pair("Book", "Expenses:Book")]
+        );
+    }
+
+    #[test]
+    fn convert_takes_date() {
+        assert_eq!(
+            eval_all(
+                PRICED,
+                r#"convert(amount, "JPY", date("2024-06-30")) == amount("3,200 JPY")"#
+            )
+            .unwrap(),
+            vec![
+                pair("Book", "Expenses:Book"),
+                pair("Hotel", "Expenses:Travel")
+            ]
+        );
+    }
+
+    #[test]
+    fn convert_keeps_amount_in_target_commodity() {
+        assert_eq!(
+            eval_all(PRICED, r#"convert(amount, "JPY") == amount("500 JPY")"#).unwrap(),
+            vec![pair("Coffee", "Expenses:Food")]
+        );
+    }
+
+    #[test]
+    fn convert_other_posting_amount() {
+        assert_eq!(
+            eval_all(
+                PRICED,
+                r#"account.startsWith("Assets:") && t.postings.exists(p, convert(p.amount, "JPY") >= amount("3,200 JPY"))"#
+            )
+            .unwrap(),
+            vec![pair("Hotel", "Assets:USD")]
+        );
+    }
+
+    #[test]
+    fn convert_resolves_rate_skipped_by_logical_operator() {
+        // For Hotel, the right side is unknown, which hides that the left
+        // side lacked its rate. The left side must still get it and decide.
+        assert_eq!(
+            eval_all(
+                PRICED,
+                r#"convert(amount, "JPY") > amount("3,100 JPY") || partial(amount) > amount("100 JPY")"#
+            )
+            .unwrap(),
+            vec![
+                pair("Coffee", "Expenses:Food"),
+                pair("Hotel", "Expenses:Travel")
+            ]
+        );
+    }
+
+    #[test]
+    fn convert_fails_without_rate() {
+        // No rate before the first price.
+        let err = eval_all(
+            PRICED,
+            r#"convert(amount, "JPY", date("2024-01-01")) > amount("0")"#,
+        )
+        .unwrap_err();
+        assert_matches!(err, FilterError::Eval(msg) if msg.contains("not found"));
+        let err = eval_all(PRICED, r#"convert(amount, "EUR") > amount("0")"#).unwrap_err();
+        assert_matches!(err, FilterError::Eval(msg) if msg.contains("commodity EUR not found"));
+    }
+
+    #[test]
+    fn convert_rejects_wrong_arguments() {
+        for expr in [
+            r#"convert(amount) == amount("0")"#,
+            r#"convert(amount, "JPY", date, 1) == amount("0")"#,
+            r#"convert("1 USD", "JPY") == amount("0")"#,
+            r#"convert(amount, 1) == amount("0")"#,
+            r#"convert(amount, "JPY", "2024-06-30") == amount("0")"#,
+        ] {
+            assert_matches!(eval_all(PRICED, expr), Err(FilterError::Eval(_)), "{expr}");
+        }
+    }
+
+    #[test]
+    fn convert_reports_argument_count() {
+        assert_matches!(
+            eval_all(PRICED, r#"convert(amount) == amount("0")"#),
+            Err(FilterError::Eval(msg)) if msg.contains("expected 2 or 3 arguments, got 1")
+        );
+    }
+
+    #[test]
+    fn convert_checks_commodity_of_zero_amount() {
+        // Nothing to convert, yet the commodity must exist, as with `-X`.
+        assert_matches!(
+            eval_all(PRICED, r#"convert(amount("0"), "EUR") == amount("0")"#),
+            Err(FilterError::Eval(msg)) if msg.contains("commodity EUR not found")
+        );
+        assert_eq!(
+            eval_all(
+                PRICED,
+                r#"account == "Expenses:Food" && convert(amount("0"), "JPY") == amount("0")"#
+            )
+            .unwrap(),
+            vec![pair("Coffee", "Expenses:Food")]
+        );
+    }
+
+    #[test]
+    fn convert_resolves_commodity_alias() {
+        // The result is in the canonical commodity, as the amounts are.
+        assert_eq!(
+            eval_all(PRICED, r#"convert(amount, "Yen") == amount("500 JPY")"#).unwrap(),
+            vec![pair("Coffee", "Expenses:Food")]
         );
     }
 
