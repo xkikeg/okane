@@ -3,6 +3,7 @@
 mod amount;
 pub mod config;
 pub mod csv;
+mod date;
 mod error;
 pub mod extract;
 pub mod iso_camt053;

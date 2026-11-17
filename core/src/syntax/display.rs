@@ -10,6 +10,19 @@ use expr::Visitable;
 use pretty_decimal::PrettyDecimal;
 use unicode_width::UnicodeWidthStr;
 
+/// Writes a date as `yyyy/mm/dd`.
+///
+/// Unlike `strftime`, this doesn't parse a format string for every date.
+fn write_date(f: &mut fmt::Formatter, date: jiff::civil::Date) -> fmt::Result {
+    write!(
+        f,
+        "{:04}/{:02}/{:02}",
+        date.year(),
+        date.month(),
+        date.day()
+    )
+}
+
 /// Context information to control the formatting of the transaction.
 #[derive(Debug, Default, Clone)]
 pub struct DisplayContext {
@@ -185,9 +198,10 @@ impl fmt::Display for WithContext<'_, CommodityDetail<'_>> {
 impl<Deco: Decoration> fmt::Display for WithContext<'_, Transaction<'_, Deco>> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let xact = self.value;
-        write!(f, "{}", xact.date.format("%Y/%m/%d"))?;
+        write_date(f, xact.date)?;
         if let Some(edate) = &xact.effective_date {
-            write!(f, "={}", edate.format("%Y/%m/%d"))?;
+            f.write_str("=")?;
+            write_date(f, *edate)?;
         }
         write!(f, " {}", print_clear_state(xact.clear_state))?;
         if let Some(code) = &xact.code {
@@ -301,7 +315,9 @@ impl<Deco: Decoration> fmt::Display for WithContext<'_, Lot<'_, Deco>> {
             }?;
         }
         if let Some(date) = &self.value.date {
-            write!(f, " [{}]", date.format("%Y/%m/%d"))?;
+            f.write_str(" [")?;
+            write_date(f, *date)?;
+            f.write_str("]")?;
         }
         if let Some(note) = &self.value.note {
             write!(f, " ({})", note)?;
@@ -468,6 +484,7 @@ mod tests {
 
     use std::collections::HashMap;
 
+    use jiff::civil::date;
     use maplit::hashmap;
     use pretty_assertions::assert_eq;
     use rust_decimal::Decimal;
@@ -560,7 +577,7 @@ mod tests {
         let got = format!(
             "{}",
             DisplayContext::default().as_display(&LedgerStatement::Txn(plain::Transaction {
-                date: NaiveDate::from_ymd_opt(2022, 12, 23).unwrap(),
+                date: date(2022, 12, 23),
                 effective_date: None,
                 clear_state: ClearState::Uncleared,
                 code: None,
@@ -603,7 +620,7 @@ mod tests {
                 cost: Some(Exchange::Rate(amount(dec!(100.00), "JPY"))),
                 lot: plain::Lot {
                     price: Some(Exchange::Rate(amount(dec!(1.1), "USD"))),
-                    date: Some(NaiveDate::from_ymd_opt(2022, 5, 20).unwrap()),
+                    date: Some(date(2022, 5, 20)),
                     note: Some(Cow::Borrowed("printable note")),
                 },
             }),
