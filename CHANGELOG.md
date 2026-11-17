@@ -6,6 +6,14 @@
 
 ### Changed
 
+* `okane-core` uses [jiff](https://crates.io/crates/jiff) instead of chrono, which is no longer
+  maintained: dates are `jiff::civil::Date`, `PriceDBEntry::datetime` is `jiff::civil::DateTime`.
+* `import`: `date` formats in the import config, and Viseca statement dates, are read by
+  `jiff::fmt::strtime`. A two-digit year (`%y`) is now 1969-2068, as POSIX specifies, where
+  chrono read it as 1970-2069.
+* `okane-core` types implement the traits of bounded-static 0.9 (was 0.8), and `PrettyDecimal`
+  comes from pretty_decimal 0.4 (was 0.3).
+
 ### Fixed
 
 ## [0.22.0] - 2026-12-07
