@@ -2,6 +2,9 @@
 //! [okane](https://crates.io/crates/okane) CLI tool functionality,
 //! withreusable components.
 
+// Tests may build dates with the panicking const constructors that clippy.toml bans.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 pub mod format;
 pub mod load;
 pub mod parse;
