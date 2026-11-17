@@ -3,7 +3,6 @@
 
 use std::fmt::Debug;
 
-use bounded_static::{IntoBoundedStatic, ToBoundedStatic};
 use derive_where::derive_where;
 
 /// Decoration associates the extra information attached to
@@ -56,29 +55,5 @@ impl<T, Deco: Decoration> Decorated<T, Deco> {
 impl<T> From<T> for Decorated<T, super::plain::Ident> {
     fn from(value: T) -> Self {
         Self::new(value, ())
-    }
-}
-
-impl<T, Deco> ToBoundedStatic for Decorated<T, Deco>
-where
-    T: ToBoundedStatic,
-    Deco: Decoration,
-{
-    type Static = Decorated<T::Static, Deco>;
-
-    fn to_static(&self) -> Self::Static {
-        Decorated::new(self.value.to_static(), self.span.clone())
-    }
-}
-
-impl<T, Deco> IntoBoundedStatic for Decorated<T, Deco>
-where
-    T: IntoBoundedStatic,
-    Deco: Decoration,
-{
-    type Static = Decorated<T::Static, Deco>;
-
-    fn into_static(self) -> Self::Static {
-        Decorated::new(self.value.into_static(), self.span)
     }
 }

@@ -20,8 +20,9 @@
 * `import`: `date` formats in the import config, and Viseca statement dates, are read by
   `jiff::fmt::strtime`. A two-digit year (`%y`) is now 1969-2068, as POSIX specifies, where
   chrono read it as 1970-2069.
-* `okane-core` types implement the traits of bounded-static 0.9 (was 0.8), and `PrettyDecimal`
-  comes from pretty_decimal 0.4 (was 0.3).
+* `okane-core` no longer depends on bounded-static: its types don't implement
+  `ToBoundedStatic` / `IntoBoundedStatic` anymore. `PrettyDecimal` comes from pretty_decimal 0.4
+  (was 0.3).
 
 ### Fixed
 

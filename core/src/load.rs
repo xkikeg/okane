@@ -301,19 +301,34 @@ mod tests {
             .collect()
     }
 
-    fn parse_into_vec<L, F>(
+    /// Loads entries and compares them, in order, against `want`.
+    ///
+    /// Loaded entries borrow from the loader only within the callback, so they're
+    /// compared there. `want` lives longer, which is fine as
+    /// [`syntax::LedgerEntry`] is covariant over its lifetime.
+    fn load_and_compare<L, F>(
         loader: L,
-    ) -> Result<Vec<(PathBuf, syntax::plain::LedgerEntry<'static>)>, LoadError>
+        want: &[(PathBuf, syntax::plain::LedgerEntry<'static>)],
+    ) -> Result<(), LoadError>
     where
         L: Borrow<Loader<F>>,
         F: FileSystem,
     {
-        let mut ret: Vec<(PathBuf, syntax::plain::LedgerEntry<'static>)> = Vec::new();
+        let mut i = 0;
         loader.borrow().load(|path, _ctx, entry| {
-            ret.push((path.to_owned(), entry.to_static()));
+            let Some((want_path, want_entry)) = want.get(i) else {
+                panic!("unexpected extra entry at {}: {:?}", path.display(), entry);
+            };
+            assert_eq!(
+                (want_path.as_path(), want_entry),
+                (path, entry),
+                "entry #{i}"
+            );
+            i += 1;
             Ok::<(), LoadError>(())
         })?;
-        Ok(ret)
+        assert_eq!(want.len(), i, "fewer entries loaded than expected");
+        Ok(())
     }
 
     #[test]
@@ -402,8 +417,7 @@ mod tests {
             ),
         ])
         .expect("test input parse must not fail");
-        let got = parse_into_vec(new_loader(root.clone())).expect("failed to parse the test data");
-        assert_eq!(want, got);
+        load_and_compare(new_loader(root.clone()), &want).expect("failed to parse the test data");
     }
 
     #[test]
@@ -433,12 +447,14 @@ mod tests {
         )])
         .expect("test input parse must not fail");
 
-        let got = parse_into_vec(Loader::new(
-            PathBuf::from("path/to/root.ledger"),
-            FakeFileSystem::from(fake),
-        ))
+        load_and_compare(
+            Loader::new(
+                PathBuf::from("path/to/root.ledger"),
+                FakeFileSystem::from(fake),
+            ),
+            &want,
+        )
         .expect("parse failed");
-        assert_eq!(want, got);
     }
 
     #[test]
@@ -449,10 +465,13 @@ mod tests {
             "}.as_bytes().to_vec(),
         };
 
-        let got_err = parse_into_vec(Loader::new(
-            PathBuf::from("/path/to/not_found.ledger"),
-            FakeFileSystem::from(fake),
-        ))
+        let got_err = load_and_compare(
+            Loader::new(
+                PathBuf::from("/path/to/not_found.ledger"),
+                FakeFileSystem::from(fake),
+            ),
+            &[],
+        )
         .unwrap_err();
 
         match got_err {
@@ -473,10 +492,13 @@ mod tests {
             "}.as_bytes().to_vec(),
         };
 
-        let got_err = parse_into_vec(Loader::new(
-            PathBuf::from("/path/to/root.ledger"),
-            FakeFileSystem::from(fake),
-        ))
+        let got_err = load_and_compare(
+            Loader::new(
+                PathBuf::from("/path/to/root.ledger"),
+                FakeFileSystem::from(fake),
+            ),
+            &[],
+        )
         .expect_err("parse failed");
 
         match got_err {
