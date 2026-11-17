@@ -22,10 +22,10 @@ repository = "https://github.com/xkikeg/okane"
 # dependencies
 anyhow = "1.0"
 bumpalo = {version = "3.20", features = ["collections", "boxed"]}
-chrono = "0.4.45"
+jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 lender = "0.8"
 log = "0.4"
-pretty_decimal = { version = "0.3", features = ["bounded-static"] }
+pretty_decimal = { version = "0.4", features = ["bounded-static"] }
 regex = "1.12"
 rust_decimal = "1.42"
 strum = { version = "0.28", features = ["derive"] }

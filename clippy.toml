@@ -1,0 +1,8 @@
+# jiff's const constructors panic on invalid input. They are fine in tests and
+# const items, but runtime values must go through the fallible `Date::new` etc.
+disallowed-methods = [
+    { path = "jiff::civil::date", reason = "panics on an invalid date; use `Date::new` for runtime values" },
+    { path = "jiff::civil::time", reason = "panics on an invalid time; use `Time::new` for runtime values" },
+    { path = "jiff::civil::datetime", reason = "panics on an invalid date time; use `DateTime::new` for runtime values" },
+    { path = "jiff::civil::Date::at", reason = "panics on an invalid time; use `Date::to_datetime` with `Time::new` for runtime values" },
+]

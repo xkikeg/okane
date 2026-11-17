@@ -271,8 +271,8 @@ where
 mod tests {
     use super::*;
 
-    use chrono::NaiveDate;
     use indoc::indoc;
+    use jiff::civil::date;
     use pretty_assertions::assert_eq;
     use pretty_decimal::PrettyDecimal;
     use rust_decimal_macros::dec;
@@ -496,7 +496,7 @@ mod tests {
                                             commodity: "JPY".into()
                                         })
                                     )),
-                                    date: Some(NaiveDate::from_ymd_opt(2022, 9, 1).unwrap()),
+                                    date: Some(date(2022, 9, 1)),
                                     note: Some("note foobar".into()),
                                 }
                             )

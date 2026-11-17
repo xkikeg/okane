@@ -263,19 +263,19 @@ dependencies = [
 
 [[package]]
 name = "bounded-static"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0beb903daa49b43bcafb5d5eebe633f9ad638d8b16cd08f95fb05ee7bd099321"
+checksum = "5876854800120143ac425cb61609c2301ac97f901061173cd3a5e1e4effec7ec"
 dependencies = [
  "bounded-static-derive",
- "chrono",
+ "jiff 1.1.1",
 ]
 
 [[package]]
 name = "bounded-static-derive"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0af050e27e5d57aa14975f97fe47a134c46a390f91819f23a625319a7111bfa"
+checksum = "f4a4d8abc30462fdc514f8bab47d95599cac135d75cdd1c080e802ae1a47df27"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -377,10 +377,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -874,7 +872,7 @@ dependencies = [
  "anstream",
  "anstyle",
  "env_filter",
- "jiff 1.1.0",
+ "jiff 1.1.1",
  "log",
 ]
 
@@ -1387,12 +1385,12 @@ dependencies = [
 
 [[package]]
 name = "jiff"
-version = "1.1.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
- "jiff-core 1.1.0",
- "jiff-static 1.1.0",
+ "jiff-core 1.1.1",
+ "jiff-static 1.1.1",
  "jiff-tzdb-platform 1.0.0",
  "log",
  "portable-atomic",
@@ -1412,9 +1410,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "1.1.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0df46fc314b4f458aee614afcd8676ed6cb3637413aa359d47d2646cbc038b79"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
 dependencies = [
  "log",
 ]
@@ -1433,11 +1431,11 @@ dependencies = [
 
 [[package]]
 name = "jiff-static"
-version = "1.1.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27b729c549d3efb5855b3c80b0ee8ee1850d56330a127382fe2760965741c1f3"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
 dependencies = [
- "jiff-core 1.1.0",
+ "jiff-core 1.1.1",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
@@ -1819,7 +1817,6 @@ dependencies = [
  "assert_cmd",
  "assert_matches",
  "bumpalo",
- "chrono",
  "clap",
  "crossterm",
  "csv",
@@ -1829,6 +1826,7 @@ dependencies = [
  "encoding_rs_io",
  "env_logger",
  "indoc",
+ "jiff 1.1.1",
  "lazy_static",
  "lender",
  "log",
@@ -1870,7 +1868,6 @@ dependencies = [
  "bounded-static",
  "bumpalo",
  "bumpalo-intern",
- "chrono",
  "criterion",
  "ctor",
  "derive-where",
@@ -1880,6 +1877,7 @@ dependencies = [
  "gungraun",
  "indoc",
  "itoa",
+ "jiff 1.1.1",
  "lender",
  "log",
  "maplit",
@@ -2242,9 +2240,9 @@ dependencies = [
 
 [[package]]
 name = "pretty_decimal"
-version = "0.3.1"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a795677c336dd04a5df924612ce8850fc0b962e82be4de4b02ae37e3115fde8"
+checksum = "1bd27c0040be8988c62492b2cecbf6bb63f318255f897e951e73db67831ca46b"
 dependencies = [
  "arrayvec",
  "bounded-static",
@@ -2807,7 +2805,7 @@ dependencies = [
  "indexmap 1.9.3",
  "indexmap 2.14.2",
  "jiff 0.2.46",
- "jiff 1.1.0",
+ "jiff 1.1.1",
  "schemars 0.9.0",
  "schemars 1.2.3",
  "serde_core",

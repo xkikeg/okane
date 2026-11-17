@@ -1,6 +1,6 @@
 //! Defines parser functions for the primitive types used in Ledger format.
 
-use chrono::NaiveDate;
+use jiff::civil;
 use pretty_decimal::{self, PrettyDecimal};
 use winnow::{
     Parser,
@@ -47,15 +47,15 @@ where
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("{year:04}/{month:02}/{day:02} is not a valid date")]
 pub struct InvalidDate {
-    year: i32,
-    month: u32,
-    day: u32,
+    year: i16,
+    month: i8,
+    day: i8,
 }
 
 /// Parses date in `yyyy/mm/dd` or `yyyy-mm-dd` format.
 ///
 /// Month and day may be unpadded, but both separators must be the same.
-pub fn date<'a, I, E>(input: &mut I) -> winnow::Result<NaiveDate, E>
+pub fn date<'a, I, E>(input: &mut I) -> winnow::Result<civil::Date, E>
 where
     I: Stream<Slice = &'a str> + StreamIsPartial,
     E: ParserError<I> + FromExternalError<I, InvalidDate>,
@@ -70,7 +70,7 @@ where
         Ok((year, month, day))
     })
     .try_map(|(year, month, day)| {
-        NaiveDate::from_ymd_opt(year, month, day).ok_or(InvalidDate { year, month, day })
+        civil::Date::new(year, month, day).map_err(|_| InvalidDate { year, month, day })
     })
     .parse_next(input)
 }
@@ -129,13 +129,13 @@ mod tests {
     #[test]
     fn date_parses_valid_inputs() {
         let res = expect_parse_ok(date, "2022/01/15");
-        assert_eq!(res, ("", NaiveDate::from_ymd_opt(2022, 1, 15).unwrap()));
+        assert_eq!(res, ("", civil::date(2022, 1, 15)));
 
         let res = expect_parse_ok(date, "2022/2/3");
-        assert_eq!(res, ("", NaiveDate::from_ymd_opt(2022, 2, 3).unwrap()));
+        assert_eq!(res, ("", civil::date(2022, 2, 3)));
 
         let res = expect_parse_ok(date, "2022-01-15");
-        assert_eq!(res, ("", NaiveDate::from_ymd_opt(2022, 1, 15).unwrap()));
+        assert_eq!(res, ("", civil::date(2022, 1, 15)));
     }
 
     #[test]
