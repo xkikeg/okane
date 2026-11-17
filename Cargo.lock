@@ -262,27 +262,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bounded-static"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5876854800120143ac425cb61609c2301ac97f901061173cd3a5e1e4effec7ec"
-dependencies = [
- "bounded-static-derive",
- "jiff 1.1.1",
-]
-
-[[package]]
-name = "bounded-static-derive"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4a4d8abc30462fdc514f8bab47d95599cac135d75cdd1c080e802ae1a47df27"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "bs58"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1865,7 +1844,6 @@ version = "0.22.0"
 dependencies = [
  "annotate-snippets",
  "assert_matches",
- "bounded-static",
  "bumpalo",
  "bumpalo-intern",
  "criterion",
@@ -2245,7 +2223,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1bd27c0040be8988c62492b2cecbf6bb63f318255f897e951e73db67831ca46b"
 dependencies = [
  "arrayvec",
- "bounded-static",
  "itoa",
  "rust_decimal",
  "thiserror 2.0.21",
