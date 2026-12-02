@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796215804938,
+  "lastUpdate": 1796215957625,
   "repoUrl": "https://github.com/xkikeg/okane",
   "entries": {
     "Gungraun Benchmark": [
@@ -1685,6 +1685,95 @@ window.BENCHMARK_DATA = {
           {
             "name": "query_register::register/sort_date_cold",
             "value": 12531836,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_warm",
+            "value": 4838812,
+            "unit": "instructions"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "distinct": true,
+          "id": "eac7a9d26697b5c01d992b553de50165eb9523fd",
+          "message": "build(deps): bump gungraun from 0.20.0 to 0.20.1\n\nBumps [gungraun](https://github.com/gungraun/gungraun) from 0.20.0 to 0.20.1.\n- [Release notes](https://github.com/gungraun/gungraun/releases)\n- [Changelog](https://github.com/gungraun/gungraun/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/gungraun/gungraun/compare/v0.20.0...v0.20.1)\n\n---\nupdated-dependencies:\n- dependency-name: gungraun\n  dependency-version: 0.20.1\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>",
+          "timestamp": "2026-12-02T13:42:03+01:00",
+          "tree_id": "76cd9283d375bfa0aae66358fd49b3a177821e64",
+          "url": "https://github.com/xkikeg/okane/commit/eac7a9d26697b5c01d992b553de50165eb9523fd"
+        },
+        "date": 1796215955851,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "load_process::load_on_memory/small",
+            "value": 119736100,
+            "unit": "instructions"
+          },
+          {
+            "name": "load_process::process/small",
+            "value": 170119063,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical",
+            "value": 36227439,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical_pricedb",
+            "value": 34151831,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_up_to_date",
+            "value": 47001,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/date_range_middle20",
+            "value": 10423944,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/account_filter",
+            "value": 757983,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical",
+            "value": 26962175,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical_pricedb",
+            "value": 29096065,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/date_range_middle20",
+            "value": 1184149,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/default",
+            "value": 4838735,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_cold",
+            "value": 12532249,
             "unit": "instructions"
           },
           {
