@@ -16,7 +16,7 @@ name = "okane"
 okane-core = { version = "0.21.0", path = "../core" }
 
 # anstream = "0.6"
-ansi-to-tui = "8.0.1"
+ansi-to-tui = "9.0.0"
 anyhow.workspace = true
 bumpalo.workspace = true
 chrono.workspace = true
