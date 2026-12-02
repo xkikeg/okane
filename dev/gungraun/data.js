@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796215343928,
+  "lastUpdate": 1796215665415,
   "repoUrl": "https://github.com/xkikeg/okane",
   "entries": {
     "Gungraun Benchmark": [
@@ -1418,6 +1418,95 @@ window.BENCHMARK_DATA = {
           {
             "name": "query_register::register/sort_date_cold",
             "value": 12532110,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_warm",
+            "value": 4838812,
+            "unit": "instructions"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "distinct": true,
+          "id": "e7d733379957cb40aae422d8cae3cdb2727b2caf",
+          "message": "build(deps): bump ansi-to-tui from 8.0.1 to 9.0.0\n\nBumps [ansi-to-tui](https://github.com/ratatui/ansi-to-tui) from 8.0.1 to 9.0.0.\n- [Release notes](https://github.com/ratatui/ansi-to-tui/releases)\n- [Changelog](https://github.com/ratatui/ansi-to-tui/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/ratatui/ansi-to-tui/compare/v8.0.1...v9.0.0)\n\n---\nupdated-dependencies:\n- dependency-name: ansi-to-tui\n  dependency-version: 9.0.0\n  dependency-type: direct:production\n  update-type: version-update:semver-major\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>",
+          "timestamp": "2026-12-02T13:40:34+01:00",
+          "tree_id": "11b67b748d0cfc5f3e3c7a71653b903331a4d4d8",
+          "url": "https://github.com/xkikeg/okane/commit/e7d733379957cb40aae422d8cae3cdb2727b2caf"
+        },
+        "date": 1796215663534,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "load_process::load_on_memory/small",
+            "value": 119736531,
+            "unit": "instructions"
+          },
+          {
+            "name": "load_process::process/small",
+            "value": 170119449,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical",
+            "value": 36227911,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical_pricedb",
+            "value": 34168668,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_up_to_date",
+            "value": 46975,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/date_range_middle20",
+            "value": 10421681,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/account_filter",
+            "value": 757983,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical",
+            "value": 26966020,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical_pricedb",
+            "value": 29097473,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/date_range_middle20",
+            "value": 1184149,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/default",
+            "value": 4838735,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_cold",
+            "value": 12531727,
             "unit": "instructions"
           },
           {
