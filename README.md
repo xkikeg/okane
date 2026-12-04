@@ -67,6 +67,24 @@ selected account, where the same keys search the payees and dates (e.g.
 `/2024-03` jumps to March). `r` reloads the file from disk so you can keep the
 UI open while editing. `q` quits. `?` lists every key binding of the screen you are on.
 
+Accounts and payees written in Japanese can be searched by romaji with
+`--migemo-dict`, which points at a
+[cmigemo](https://www.kaoriya.net/software/cmigemo/) dictionary: what you type
+is expanded into the regex matching the Japanese it stands for, so `ginkou`
+finds `資産:銀行`. The expansion runs in-process through the
+[migemo](https://crates.io/crates/migemo) crate, so cmigemo itself is not
+needed:
+
+```shell
+$ okane ui --migemo-dict /usr/share/cmigemo/utf-8/migemo-dict -f /path/to/file.ledger
+```
+
+In the search bar, `M-m` switches between romaji and a plain regex search
+(migemo escapes regex syntax), and the prompt shows which one is on:
+`[migemo] /` or `[regex] /`. `--migemo=false` starts in regex mode. A malformed
+dictionary is refused; `--migemo-strict=false` repairs it the way cmigemo does
+instead. The dictionary can be set once in the config file (see below).
+
 It takes the same evaluation flags as `balance` and `register`, so the amounts
 can be converted into a single commodity, or filtered by the time range:
 
@@ -105,6 +123,7 @@ sort = "date"
 
 [ui]
 conversion = "up-to-date"
+migemo-dict = "/usr/share/cmigemo/utf-8/migemo-dict"
 
 [import]
 rules = "import.yml"      # -r / --rules

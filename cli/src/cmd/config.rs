@@ -54,7 +54,7 @@ pub struct Config {
     report: ReportTable,
     balance: ReportTable,
     register: RegisterTable,
-    ui: ReportTable,
+    ui: UiTable,
     pub import: ImportTable,
 }
 
@@ -79,6 +79,20 @@ pub struct RegisterTable {
     #[serde(flatten)]
     pub report: ReportTable,
     pub sort: Option<SortKey>,
+}
+
+/// Config table for `[ui]`.
+///
+/// [`ReportTable`] plus the UI only flags.
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct UiTable {
+    #[serde(flatten)]
+    pub report: ReportTable,
+    /// Whether the search starts expanding romaji through migemo.
+    pub migemo: Option<bool>,
+    pub migemo_dict: Option<PathBuf>,
+    pub migemo_strict: Option<bool>,
 }
 
 /// `[import]`.
@@ -113,6 +127,19 @@ impl MergeOwned for RegisterTable {
 }
 
 impl_merge_from_owned!(RegisterTable);
+
+impl MergeOwned for UiTable {
+    fn merge_owned(self, other: Self) -> Self {
+        Self {
+            report: self.report.merge(other.report),
+            migemo: other.migemo.or(self.migemo),
+            migemo_dict: other.migemo_dict.or(self.migemo_dict),
+            migemo_strict: other.migemo_strict.or(self.migemo_strict),
+        }
+    }
+}
+
+impl_merge_from_owned!(UiTable);
 
 impl MergeOwned for ImportTable {
     fn merge_owned(self, other: Self) -> Self {
@@ -168,7 +195,7 @@ impl ConfigBuilder {
         self
     }
 
-    pub fn ui(mut self, ui: ReportTable) -> Self {
+    pub fn ui(mut self, ui: UiTable) -> Self {
         self.config.ui = ui;
         self
     }
@@ -202,9 +229,12 @@ impl Config {
         }
     }
 
-    /// Effective report keys of `[ui]`, falling back to `[report]`.
-    pub fn ui(&self) -> ReportTable {
-        self.report.clone().merge(self.ui.clone())
+    /// Effective `[ui]`, its report keys falling back to `[report]`.
+    pub fn ui(&self) -> UiTable {
+        UiTable {
+            report: self.report.clone().merge(self.ui.report.clone()),
+            ..self.ui.clone()
+        }
     }
 
     /// Ledger for `import --interactive`.
@@ -281,6 +311,19 @@ impl ResolvePaths for RegisterTable {
     fn resolve_paths(&mut self, resolver: &PathResolver) {
         let RegisterTable { report, sort: _ } = self;
         report.resolve_paths(resolver);
+    }
+}
+
+impl ResolvePaths for UiTable {
+    fn resolve_paths(&mut self, resolver: &PathResolver) {
+        let UiTable {
+            report,
+            migemo: _,
+            migemo_dict,
+            migemo_strict: _,
+        } = self;
+        report.resolve_paths(resolver);
+        resolver.resolve(migemo_dict);
     }
 }
 
@@ -518,6 +561,9 @@ mod tests {
 
                 [ui]
                 conversion = "up-to-date"
+                migemo = false
+                migemo-dict = "~/migemo-dict"
+                migemo-strict = false
 
                 [import]
                 rules = "import.yml"
@@ -547,9 +593,14 @@ mod tests {
                     },
                     sort: Some(SortKey::Date),
                 },
-                ui: ReportTable {
-                    conversion: Some(ConversionMode::UpToDate),
-                    ..ReportTable::default()
+                ui: UiTable {
+                    report: ReportTable {
+                        conversion: Some(ConversionMode::UpToDate),
+                        ..ReportTable::default()
+                    },
+                    migemo: Some(false),
+                    migemo_dict: Some(PathBuf::from("/home/u/migemo-dict")),
+                    migemo_strict: Some(false),
                 },
                 import: ImportTable {
                     rules: Some(dir.join("import.yml")),
@@ -580,9 +631,14 @@ mod tests {
                 },
                 sort: Some(SortKey::Original),
             })
-            .ui(ReportTable {
-                conversion: Some(ConversionMode::UpToDate),
-                ..ReportTable::default()
+            .ui(UiTable {
+                report: ReportTable {
+                    conversion: Some(ConversionMode::UpToDate),
+                    ..ReportTable::default()
+                },
+                migemo_dict: Some(PathBuf::from("/base-dict")),
+                migemo_strict: Some(false),
+                ..UiTable::default()
             })
             .import(ImportTable {
                 rules: Some(PathBuf::from("/base.yml")),
@@ -601,9 +657,14 @@ mod tests {
                 },
                 sort: Some(SortKey::Date),
             })
-            .ui(ReportTable {
-                exchange: Some("GBP".to_owned()),
-                ..ReportTable::default()
+            .ui(UiTable {
+                report: ReportTable {
+                    exchange: Some("GBP".to_owned()),
+                    ..ReportTable::default()
+                },
+                migemo: Some(false),
+                migemo_dict: Some(PathBuf::from("/over-dict")),
+                ..UiTable::default()
             })
             .import(ImportTable {
                 rules: Some(PathBuf::from("/over.yml")),
@@ -633,10 +694,15 @@ mod tests {
                     },
                     sort: Some(SortKey::Date),
                 },
-                ui: ReportTable {
-                    exchange: Some("GBP".to_owned()),
-                    conversion: Some(ConversionMode::UpToDate),
-                    ..ReportTable::default()
+                ui: UiTable {
+                    report: ReportTable {
+                        exchange: Some("GBP".to_owned()),
+                        conversion: Some(ConversionMode::UpToDate),
+                        ..ReportTable::default()
+                    },
+                    migemo: Some(false),
+                    migemo_dict: Some(PathBuf::from("/over-dict")),
+                    migemo_strict: Some(false),
                 },
                 import: ImportTable {
                     rules: Some(PathBuf::from("/over.yml")),
@@ -672,7 +738,7 @@ mod tests {
             config.register().report.conversion,
             Some(ConversionMode::UpToDate)
         );
-        assert_eq!(config.ui().exchange.as_deref(), Some("JPY"));
+        assert_eq!(config.ui().report.exchange.as_deref(), Some("JPY"));
     }
 
     #[test]
