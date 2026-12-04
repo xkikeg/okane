@@ -49,7 +49,7 @@ use super::balance::{BalanceRow, BalanceView, DisplayMode};
 use super::form::{Field, OptionsForm};
 use super::overlay::{Overlay, TextPopup};
 use super::register::RegisterView;
-use super::search::{Search, SearchDirection, SearchMode, SearchPhase};
+use super::search::{Search, SearchDirection, SearchMode, SearchPhase, SearchSyntax};
 use crate::ui::table::TableNav;
 
 /// The one binding the status bar still spells out: the whole point of the
@@ -91,17 +91,23 @@ pub fn draw<'ctx>(frame: &mut Frame, app: &mut App<'ctx>, ctx: &ReportContext<'c
     match &mut app.screen {
         Screen::Balance => {
             draw_balance_body(frame, layout[1], &mut app.balance, ctx);
-            match (&app.error_toast, &app.balance.search.active) {
+            let state = &app.balance.search;
+            match (&app.error_toast, &state.active) {
                 (Some(msg), _) => draw_error(frame, layout[2], msg),
-                (None, Some(search)) => draw_search_bar(frame, layout[2], search),
+                (None, Some(search)) => {
+                    draw_search_bar(frame, layout[2], search, state.translator.syntax())
+                }
                 (None, None) => draw_status(frame, layout[2], &status),
             }
         }
         Screen::Register(view) => {
             draw_register_body(frame, layout[1], view, ctx);
-            match (&app.error_toast, &view.search.active) {
+            let state = &view.search;
+            match (&app.error_toast, &state.active) {
                 (Some(msg), _) => draw_error(frame, layout[2], msg),
-                (None, Some(search)) => draw_search_bar(frame, layout[2], search),
+                (None, Some(search)) => {
+                    draw_search_bar(frame, layout[2], search, state.translator.syntax())
+                }
                 (None, None) => draw_status(frame, layout[2], &status),
             }
         }
@@ -441,9 +447,12 @@ fn draw_error(frame: &mut Frame, area: Rect, message: &str) {
 }
 
 /// Renders the search bar in the footer slot: a prompt + the typed
-/// pattern (red on an invalid regex) plus a dim hint suffix. While editing it
+/// pattern (red when it yields no usable regex) plus a dim hint suffix. While editing it
 /// also places the terminal cursor at the end of the pattern.
-fn draw_search_bar(frame: &mut Frame, area: Rect, search: &Search) {
+///
+/// With migemo, the prompt starts with the `syntax` the pattern is read in
+/// (`[migemo] /`, `[regex] I-search: `), which `M-m` switches.
+fn draw_search_bar(frame: &mut Frame, area: Rect, search: &Search, syntax: Option<SearchSyntax>) {
     let count = search.matched_rows().len();
     let (prompt, hint_and_match, show_cursor): (&str, String, bool) = match search.intent.mode {
         SearchMode::Modal(SearchPhase::Incremental) => ("/", format!("  [{count} matches]"), true),
@@ -465,8 +474,8 @@ fn draw_search_bar(frame: &mut Frame, area: Rect, search: &Search) {
         }
     };
     let alert = match (search.err(), search.intent.no_previous) {
-        (Some(_), _) => Span::styled(
-            "  [invalid regex]".to_string(),
+        (Some(err), _) => Span::styled(
+            format!("  {}", err.label()),
             Style::default().fg(Color::Red),
         ),
         (None, true) => Span::styled(
@@ -475,7 +484,8 @@ fn draw_search_bar(frame: &mut Frame, area: Rect, search: &Search) {
         ),
         (None, false) => Span::default(),
     };
-    let text = format!("{prompt}{}", search.intent.input);
+    let tag = syntax.map_or(String::new(), |syntax| format!("{} ", syntax.label()));
+    let text = format!("{tag}{prompt}{}", search.intent.input);
     let text_style = if search.err().is_some() {
         Style::default().fg(Color::Red)
     } else {
@@ -915,6 +925,7 @@ mod tests {
     use super::super::form::FormMessage;
     use super::super::overlay::ScrollDelta;
     use super::super::register::{RegisterMessage, RegisterQueryTemplate};
+    use super::super::search::Translator;
     use super::super::testing::{query_state, template};
     use crate::ui::table::NavCommand;
 
@@ -1773,6 +1784,14 @@ mod tests {
         arena: &'ctx Bump,
         n: usize,
     ) -> (ReportContext<'ctx>, App<'ctx>) {
+        register_app_with_translator(arena, n, Translator::default())
+    }
+
+    fn register_app_with_translator<'ctx>(
+        arena: &'ctx Bump,
+        n: usize,
+        translator: Translator,
+    ) -> (ReportContext<'ctx>, App<'ctx>) {
         use std::path::PathBuf;
 
         use maplit::hashmap;
@@ -1806,9 +1825,35 @@ mod tests {
         let rows =
             super::super::fulfill::load_register(&mut ledger, &ctx, &template, scope).unwrap();
         assert_eq!(rows.len(), n);
-        let mut app = App::new("test.ledger".to_owned(), Vec::new(), query_state());
+        let mut app = App::new("test.ledger".to_owned(), Vec::new(), query_state())
+            .with_translator(std::rc::Rc::new(translator));
         app.show_register(scope, rows);
         (ctx, app)
+    }
+
+    /// With migemo, the prompt says which syntax the pattern is read in, and
+    /// `M-m` switches it; without migemo it says nothing (see
+    /// [`register_search_shows_the_bar_and_highlights_matches`]).
+    #[test]
+    fn search_bar_shows_the_migemo_syntax() {
+        use super::super::search::SearchMessage;
+
+        let arena = Bump::new();
+        let translator = Translator::migemo(crate::ui::migemo::tests::tiny_dict(), true);
+        let (ctx, mut app) = register_app_with_translator(&arena, 3, translator);
+        for msg in [SearchMessage::StartModal, SearchMessage::Push('p')] {
+            app.update(Message::Register(RegisterMessage::Search(msg)));
+        }
+        let screen = render_sized(&mut app, &ctx, 80, 10);
+        let footer = screen.lines().last().unwrap();
+        assert!(footer.starts_with("[migemo] /p  [3 matches]"), "{footer:?}");
+
+        app.update(Message::Register(RegisterMessage::Search(
+            SearchMessage::ToggleSyntax,
+        )));
+        let screen = render_sized(&mut app, &ctx, 80, 10);
+        let footer = screen.lines().last().unwrap();
+        assert!(footer.starts_with("[regex] /p  [3 matches]"), "{footer:?}");
     }
 
     /// A register far longer than the viewport renders only a window: it opens

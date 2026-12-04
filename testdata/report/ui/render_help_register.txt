@@ -1,16 +1,16 @@
- okane ui — many_commodities.ledger — register: Assets:Banks:Foo                
-┌───────┌ Key bindings — register ────────────────────────────────────┐────────┐
-│Date   │ Moving                                                      │        │
-│2024-01│   ↑ / k, C-p               up one line                      │0.00 TWD│
-│2024-01│   ↓ / j, C-n               down one line                    │0000 JPY│
-│       │   K, J                     previous / next entry            │0.00 CHF│
-│       │   PgUp / PgDn, C-b / C-f   up / down one page               │0.00 USD│
-│       │   g / Home, G / End        first / last line                │0.00 EUR│
-│       │                                                             │0.00 AUD│
-│       │ Search                                                      │0.00 TWD│
-│2024-01│   /                        search payees and dates by regex │2000 JPY│
-│       │   n, N                     next / previous match, once fixed│0.00 CHF│
-│       │   C-s, C-r                 incremental search forward / back│0.00 USD│
+ okane u┌ Key bindings — register ────────────────────────────────────┐         
+┌───────│ Moving                                                      │────────┐
+│Date   │   ↑ / k, C-p               up one line                      │        │
+│2024-01│   ↓ / j, C-n               down one line                    │0.00 TWD│
+│2024-01│   K, J                     previous / next entry            │0000 JPY│
+│       │   PgUp / PgDn, C-b / C-f   up / down one page               │0.00 CHF│
+│       │   g / Home, G / End        first / last line                │0.00 USD│
+│       │                                                             │0.00 EUR│
+│       │ Search                                                      │0.00 AUD│
+│       │   /                        search payees and dates by regex │0.00 TWD│
+│2024-01│   n, N                     next / previous match, once fixed│2000 JPY│
+│       │   C-s, C-r                 incremental search forward / back│0.00 CHF│
+│       │   M-m                      switch romaji (migemo) / regex   │0.00 USD│
 │       │   Esc                      leave the search                 │0.00 EUR│
 │       │                                                             │0.00 AUD│
 │       │ Session                                                     │0.00 TWD│
@@ -19,6 +19,6 @@
 │       │   ?, F1                    this help                        │0.00 USD│
 │       │   q, Esc                   back to the balance screen       │0.00 EUR│
 │       │   C-c                      quit immediately                 │0.00 AUD│
-│       │ ↑/↓ scroll · PgUp/PgDn page · Esc/q close              1/19 │0.00 TWD│
+│       │ ↑/↓ scroll · PgUp/PgDn page · Esc/q close              1/20 │0.00 TWD│
 └───────└─────────────────────────────────────────────────────────────┘────────┘
  Register 9/9                                                            ? help 

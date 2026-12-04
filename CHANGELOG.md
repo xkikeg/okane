@@ -12,6 +12,18 @@
   (https://github.com/xkikeg/okane/issues/611).
 * `accounts`, `tags`, `balance`, `register` and `ui` take the Ledger file with `-f` / `--file`.
 * `--up-to-date` turns off `historical = true` set in a config file.
+* CLI: `ui` can now search accounts and payees written in Japanese by romaji, through
+  [migemo](https://www.kaoriya.net/software/cmigemo/). Pass cmigemo's dictionary as
+  `--migemo-dict /usr/share/cmigemo/utf-8/migemo-dict` and `/`, `C-s` and `C-r` on both the
+  balance and register screens expand what you type into the regex matching the Japanese it stands
+  for, so `ginkou` finds `資産:銀行`. The expansion runs in-process through the
+  [migemo](https://crates.io/crates/migemo) crate, so cmigemo itself is not needed, and the
+  dictionary loads alongside the ledger so startup does not wait for it. It is loaded strictly,
+  refusing a malformed file; `--migemo-strict=false` repairs it as cmigemo does. `M-m` in the
+  search bar switches between romaji and plain regex search, shown in the prompt as `[migemo]` or
+  `[regex]`, and `--migemo=false` starts in regex mode. `migemo-dict`, `migemo` and
+  `migemo-strict` can be set in the `[ui]` table of the config file. Without a dictionary the
+  query is used as the regex, as before.
 * The TUI register screen can now be searched, with the same keys as the balance screen: `/`
   (then `n` / `N`) and `C-s` / `C-r` match the payee or the date as shown, so `/2024-03` jumps to
   March. The register remembers its own last pattern for `C-s` / `C-r`, separately from the balance
