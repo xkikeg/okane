@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796215957625,
+  "lastUpdate": 1796413892435,
   "repoUrl": "https://github.com/xkikeg/okane",
   "entries": {
     "Gungraun Benchmark": [
@@ -1774,6 +1774,95 @@ window.BENCHMARK_DATA = {
           {
             "name": "query_register::register/sort_date_cold",
             "value": 12532249,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_warm",
+            "value": 4838812,
+            "unit": "instructions"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "committer": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "distinct": true,
+          "id": "a1b3c4b7c43c9a390997345889016c572462de16",
+          "message": "cli: read flag defaults from okane.toml config files\n\nFlags passed every time can now go in TOML config files, read from\nweakest to strongest:\n\n1. the user config, $XDG_CONFIG_HOME/okane/config.toml, falling back to\n   ~/.config/okane/config.toml, or %APPDATA%\\okane\\config.toml on\n   Windows;\n2. the nearest okane.toml, from the current directory up to home.\n\nOKANE_CONFIG reads only the given file, and the top-level --no-config\nreads none. Flags on the command line always win.\n\nEach key is a long flag name. [report] is shared by balance, register\nand ui, and each of them can override it in its own table. [register]\nadds sort, and [import] has rules and ledger. The top-level source names\nthe Ledger file. Relative paths are relative to the file setting them,\nand unknown keys are an error naming the file.\n\nThe Ledger file can now be given with -f/--file, so that balance and\nregister take account patterns only. Their positional file still works\nwhen neither --file nor source is given, with a deprecation warning.\n--conversion=historical|up-to-date picks the exchange rate date, with\n--historical and --up-to-date as its shorthands, and the config key\nconversion gives its default.\n\n`Cli::build()` takes the config, if any, and fills the clap `*Args` from\nit before turning them into the command to run.\n\nIntegration tests pass --no-config so that the config of whoever runs\nthem can't change the results.\n\nCloses #611.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T20:49:43+01:00",
+          "tree_id": "a8db82971cac3a4cf66b54f16449f0d3db098ea1",
+          "url": "https://github.com/xkikeg/okane/commit/a1b3c4b7c43c9a390997345889016c572462de16"
+        },
+        "date": 1796413890960,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "load_process::load_on_memory/small",
+            "value": 119734460,
+            "unit": "instructions"
+          },
+          {
+            "name": "load_process::process/small",
+            "value": 170133441,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical",
+            "value": 36241434,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical_pricedb",
+            "value": 34155241,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_up_to_date",
+            "value": 47133,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/date_range_middle20",
+            "value": 10422020,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/account_filter",
+            "value": 757983,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical",
+            "value": 26959494,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical_pricedb",
+            "value": 29100816,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/date_range_middle20",
+            "value": 1184149,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/default",
+            "value": 4838735,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_cold",
+            "value": 12531756,
             "unit": "instructions"
           },
           {
