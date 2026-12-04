@@ -27,8 +27,10 @@ mod search;
 #[cfg(test)]
 mod testing;
 
+use crate::ui::migemo::Migemo;
 pub use app::App;
 pub use options::QueryOptions;
+use search::{SearchSyntax, Translator};
 
 use bumpalo::Bump;
 use okane_core::load;
@@ -54,12 +56,36 @@ pub struct SessionConfig<F: load::FileSystem> {
     /// replaces it for the rest of the session, so the loop below tracks the
     /// current options separately.
     options: QueryOptions,
+    /// How the search bar turns what is typed into a regex. Held here, next to
+    /// the loader, because it owns the migemo dictionary: loading it once per
+    /// session config keeps it across the reloads that rebuild the app, each of
+    /// which borrows it.
+    translator: Translator,
+    /// What search patterns are read as when the session starts.
+    search_syntax: SearchSyntax,
 }
 
 impl<F: load::FileSystem> SessionConfig<F> {
     /// Wraps a loader for the source plus the query the session opens with.
     pub fn new(loader: load::Loader<F>, options: QueryOptions) -> Self {
-        Self { loader, options }
+        Self {
+            loader,
+            options,
+            translator: Translator::default(),
+            search_syntax: SearchSyntax::Regex,
+        }
+    }
+
+    /// Searches through `migemo`, as `--migemo-dict` does, starting in
+    /// migemo syntax if `enabled` (`--migemo`) and in regex syntax otherwise.
+    pub fn with_migemo(mut self, migemo: Migemo, enabled: bool) -> Self {
+        self.translator = Translator::migemo(migemo);
+        self.search_syntax = if enabled {
+            SearchSyntax::Migemo
+        } else {
+            SearchSyntax::Regex
+        };
+        self
     }
 }
 
@@ -124,11 +150,22 @@ fn session_loop<F: load::FileSystem>(
                     source_display.to_owned(),
                     Vec::new(),
                     QueryState::unresolved(&options),
+                )
+                .with_search(
+                    &config.translator,
+                    snapshot
+                        .as_ref()
+                        .map_or(config.search_syntax, UiSnapshot::search_syntax),
                 );
                 app.overlay = Some(error_overlay(source_display, err.as_ref()));
                 (Ledger::empty(&ctx), app, false)
             }
         };
+        if first {
+            // The migemo dictionary loaded alongside the ledger; its error,
+            // like the ledger's, is reported on the normal terminal.
+            config.translator.wait()?;
+        }
         first = false;
         let terminal = terminal.get_or_insert_with(ratatui::init);
         match event::run(terminal, &mut app, &mut ledger, &ctx)? {
@@ -156,13 +193,21 @@ struct SessionData<'ctx> {
 /// restoring the UI state from `snapshot` when given.
 fn build_session<'ctx, F: load::FileSystem>(
     ctx: &mut ReportContext<'ctx>,
-    config: &SessionConfig<F>,
+    config: &'ctx SessionConfig<F>,
     options: &QueryOptions,
     source_display: &str,
     snapshot: Option<&UiSnapshot>,
 ) -> anyhow::Result<SessionData<'ctx>> {
     let mut ledger = report::process(ctx, &config.loader, &options.to_process_options())?;
-    let app = build_app(ctx, &mut ledger, options, source_display, snapshot)?;
+    let app = build_app(
+        ctx,
+        &mut ledger,
+        options,
+        source_display,
+        &config.translator,
+        config.search_syntax,
+        snapshot,
+    )?;
     Ok(SessionData { ledger, app })
 }
 
@@ -184,12 +229,15 @@ fn build_app<'ctx>(
     ledger: &mut Ledger<'ctx>,
     options: &QueryOptions,
     source_display: &str,
+    translator: &'ctx Translator,
+    search_syntax: SearchSyntax,
     snapshot: Option<&UiSnapshot>,
 ) -> anyhow::Result<App<'ctx>> {
     let query = options.resolve(ctx)?;
     let balance = ledger.balance(ctx, &query.balance_query())?.into_owned();
     let tree = report::BalanceTree::create(ctx, balance)?.into_nodes();
-    let mut app = App::new(source_display.to_owned(), tree, query);
+    let mut app =
+        App::new(source_display.to_owned(), tree, query).with_search(translator, search_syntax);
     if let Some(snapshot) = snapshot
         && let Some((scope, register)) = app.restore(snapshot)
     {
@@ -314,8 +362,10 @@ mod tests {
         content: &str,
         snapshot: Option<&UiSnapshot>,
     ) -> anyhow::Result<SessionData<'ctx>> {
-        let config = session_config(content);
-        build_session(ctx, &config, &testing::options(), "test", snapshot)
+        // The app borrows the config, which the session loop keeps for the
+        // whole run; leaked here so it outlives the session like that.
+        let config = Box::leak(Box::new(session_config(content)));
+        build_session(ctx, config, &testing::options(), "test", snapshot)
     }
 
     fn account_names(app: &App<'_>) -> Vec<String> {
