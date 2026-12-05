@@ -4,6 +4,14 @@
 
 ### Added
 
+### Changed
+
+### Fixed
+
+## [0.22.0] - 2026-12-07
+
+### Added
+
 * Flag defaults can be set in config files: the user config `$XDG_CONFIG_HOME/okane/config.toml`
   (`~/.config/okane/config.toml` when unset, `%APPDATA%\okane\config.toml` on Windows) and the
   nearest `okane.toml` from the current directory up to the home directory. Each key is a long flag
@@ -19,6 +27,8 @@
 
 ### Changed
 
+* `register` now sorts transactions by date by default (`--sort=date`). Pass `--sort=original` to
+  keep the order they appear in the files, the previous default.
 * `balance` and `register` take the Ledger file with `-f` / `--file`, and their arguments are all
   account patterns. Passing the file as the first argument still works when neither `--file` nor
   `source` in the config is given, but prints a deprecation warning.
