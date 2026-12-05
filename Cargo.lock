@@ -1824,7 +1824,7 @@ dependencies = [
 
 [[package]]
 name = "okane"
-version = "0.21.1"
+version = "0.22.0"
 dependencies = [
  "ansi-to-tui",
  "anyhow",
@@ -1875,7 +1875,7 @@ dependencies = [
 
 [[package]]
 name = "okane-core"
-version = "0.21.1"
+version = "0.22.0"
 dependencies = [
  "annotate-snippets",
  "assert_matches",
