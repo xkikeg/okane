@@ -16,9 +16,9 @@
 │       │   /                        search accounts by regex          │ STOCKL│
 │       │   n, N                     next / previous match, once fixed │ STOCKM│
 │       │   C-s, C-r                 incremental search forward / back │ STOCKN│
-│       │   Esc                      leave the search                  │ STOCKO│
-│       │                                                              │ STOCKP│
-│       │ Session                                                      │ STOCKQ│
-│…      │   r, F5                    reload the ledger from disk       │ STOCKR│
-└───────│ ↑/↓ scroll · PgUp/PgDn page · Esc/q close               1/25 │───────┘
+│       │   M-m                      switch romaji (migemo) / regex    │ STOCKO│
+│       │   Esc                      leave the search                  │ STOCKP│
+│       │                                                              │ STOCKQ│
+│…      │ Session                                                      │ STOCKR│
+└───────│ ↑/↓ scroll · PgUp/PgDn page · Esc/q close               1/26 │───────┘
  Account└──────────────────────────────────────────────────────────────┘ ? help 
