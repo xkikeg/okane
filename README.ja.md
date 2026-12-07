@@ -88,6 +88,8 @@ account-filter = "regex"  # "regex" または "exact"
 [register]                # register でだけ [report] を上書き
 conversion = "historical" # "historical" または "up-to-date"
 sort = "date"
+# --filter、[balance] と [register] でのみ指定可能 (ui にはない)
+filter = '!account.startsWith("Equity:")'
 
 [ui]
 conversion = "up-to-date"

@@ -52,7 +52,7 @@ pub struct Config {
     pub source: Option<PathBuf>,
     /// Defaults shared by `balance`, `register` and `ui`.
     report: ReportTable,
-    balance: ReportTable,
+    balance: BalanceTable,
     register: RegisterTable,
     ui: ReportTable,
     pub import: ImportTable,
@@ -70,6 +70,18 @@ pub struct ReportTable {
     pub account_filter: Option<AccountFilterMode>,
 }
 
+/// Config table for `[balance]`.
+///
+/// [`ReportTable`] plus the balance only flags.
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct BalanceTable {
+    #[serde(flatten)]
+    pub report: ReportTable,
+    /// `--filter`, which `ui` does not take, so it is not in `[report]`.
+    pub filter: Option<String>,
+}
+
 /// Config table for `[register]`.
 ///
 /// [`ReportTable`] plus the register only flags.
@@ -79,6 +91,8 @@ pub struct RegisterTable {
     #[serde(flatten)]
     pub report: ReportTable,
     pub sort: Option<SortKey>,
+    /// `--filter`, which `ui` does not take, so it is not in `[report]`.
+    pub filter: Option<String>,
 }
 
 /// `[import]`.
@@ -103,11 +117,23 @@ impl MergeOwned for ReportTable {
 
 impl_merge_from_owned!(ReportTable);
 
+impl MergeOwned for BalanceTable {
+    fn merge_owned(self, other: Self) -> Self {
+        Self {
+            report: self.report.merge(other.report),
+            filter: other.filter.or(self.filter),
+        }
+    }
+}
+
+impl_merge_from_owned!(BalanceTable);
+
 impl MergeOwned for RegisterTable {
     fn merge_owned(self, other: Self) -> Self {
         Self {
             report: self.report.merge(other.report),
             sort: other.sort.or(self.sort),
+            filter: other.filter.or(self.filter),
         }
     }
 }
@@ -158,7 +184,7 @@ impl ConfigBuilder {
         self
     }
 
-    pub fn balance(mut self, balance: ReportTable) -> Self {
+    pub fn balance(mut self, balance: BalanceTable) -> Self {
         self.config.balance = balance;
         self
     }
@@ -190,8 +216,11 @@ impl Config {
     }
 
     /// Effective `[balance]`, falling back to `[report]`.
-    pub fn balance(&self) -> ReportTable {
-        self.report.clone().merge(self.balance.clone())
+    pub fn balance(&self) -> BalanceTable {
+        BalanceTable {
+            report: self.report.clone().merge(self.balance.report.clone()),
+            filter: self.balance.filter.clone(),
+        }
     }
 
     /// Effective report keys of `[register]`, falling back to `[report]`.
@@ -199,6 +228,7 @@ impl Config {
         RegisterTable {
             report: self.report.clone().merge(self.register.report.clone()),
             sort: self.register.sort,
+            filter: self.register.filter.clone(),
         }
     }
 
@@ -277,9 +307,20 @@ impl ResolvePaths for ReportTable {
     }
 }
 
+impl ResolvePaths for BalanceTable {
+    fn resolve_paths(&mut self, resolver: &PathResolver) {
+        let BalanceTable { report, filter: _ } = self;
+        report.resolve_paths(resolver);
+    }
+}
+
 impl ResolvePaths for RegisterTable {
     fn resolve_paths(&mut self, resolver: &PathResolver) {
-        let RegisterTable { report, sort: _ } = self;
+        let RegisterTable {
+            report,
+            sort: _,
+            filter: _,
+        } = self;
         report.resolve_paths(resolver);
     }
 }
@@ -511,10 +552,12 @@ mod tests {
 
                 [balance]
                 exchange = "CHF"
+                filter = 'payee == "Rent"'
 
                 [register]
                 price-db = "reg.db"
                 sort = "date"
+                filter = 'account.startsWith("Expenses:")'
 
                 [ui]
                 conversion = "up-to-date"
@@ -536,9 +579,12 @@ mod tests {
                     conversion: Some(ConversionMode::Historical),
                     account_filter: Some(AccountFilterMode::Exact),
                 },
-                balance: ReportTable {
-                    exchange: Some("CHF".to_owned()),
-                    ..ReportTable::default()
+                balance: BalanceTable {
+                    report: ReportTable {
+                        exchange: Some("CHF".to_owned()),
+                        ..ReportTable::default()
+                    },
+                    filter: Some(r#"payee == "Rent""#.to_owned()),
                 },
                 register: RegisterTable {
                     report: ReportTable {
@@ -546,6 +592,7 @@ mod tests {
                         ..ReportTable::default()
                     },
                     sort: Some(SortKey::Date),
+                    filter: Some(r#"account.startsWith("Expenses:")"#.to_owned()),
                 },
                 ui: ReportTable {
                     conversion: Some(ConversionMode::UpToDate),
@@ -569,9 +616,12 @@ mod tests {
                 conversion: Some(ConversionMode::Historical),
                 account_filter: Some(AccountFilterMode::Regex),
             })
-            .balance(ReportTable {
-                exchange: Some("CHF".to_owned()),
-                ..ReportTable::default()
+            .balance(BalanceTable {
+                report: ReportTable {
+                    exchange: Some("CHF".to_owned()),
+                    ..ReportTable::default()
+                },
+                filter: Some("base".to_owned()),
             })
             .register(RegisterTable {
                 report: ReportTable {
@@ -579,6 +629,7 @@ mod tests {
                     ..ReportTable::default()
                 },
                 sort: Some(SortKey::Original),
+                filter: Some("base".to_owned()),
             })
             .ui(ReportTable {
                 conversion: Some(ConversionMode::UpToDate),
@@ -600,6 +651,7 @@ mod tests {
                     ..ReportTable::default()
                 },
                 sort: Some(SortKey::Date),
+                filter: Some("over".to_owned()),
             })
             .ui(ReportTable {
                 exchange: Some("GBP".to_owned()),
@@ -621,9 +673,12 @@ mod tests {
                     conversion: Some(ConversionMode::Historical),
                     account_filter: Some(AccountFilterMode::Regex),
                 },
-                balance: ReportTable {
-                    exchange: Some("CHF".to_owned()),
-                    ..ReportTable::default()
+                balance: BalanceTable {
+                    report: ReportTable {
+                        exchange: Some("CHF".to_owned()),
+                        ..ReportTable::default()
+                    },
+                    filter: Some("base".to_owned()),
                 },
                 register: RegisterTable {
                     report: ReportTable {
@@ -632,6 +687,7 @@ mod tests {
                         ..ReportTable::default()
                     },
                     sort: Some(SortKey::Date),
+                    filter: Some("over".to_owned()),
                 },
                 ui: ReportTable {
                     exchange: Some("GBP".to_owned()),
@@ -662,9 +718,9 @@ mod tests {
             "#},
         );
         let config = load(&env("/tmp"), &fs).unwrap();
-        assert_eq!(config.balance().exchange.as_deref(), Some("CHF"));
+        assert_eq!(config.balance().report.exchange.as_deref(), Some("CHF"));
         assert_eq!(
-            config.balance().conversion,
+            config.balance().report.conversion,
             Some(ConversionMode::Historical)
         );
         assert_eq!(config.register().report.exchange.as_deref(), Some("JPY"));
