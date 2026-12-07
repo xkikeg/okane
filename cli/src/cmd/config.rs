@@ -22,6 +22,7 @@ use serde::Deserialize;
 
 use crate::cmd::{AccountFilterMode, ConversionMode, SortKey};
 use crate::merge::{Merge, MergeOwned, impl_merge_from_owned};
+use crate::ui::report::AmountFormat;
 
 /// File name of the project config.
 const PROJECT_FILE_NAME: &str = "okane.toml";
@@ -93,6 +94,7 @@ pub struct UiTable {
     pub migemo: Option<bool>,
     pub migemo_dict: Option<PathBuf>,
     pub migemo_strict: Option<bool>,
+    pub amount_format: Option<AmountFormat>,
 }
 
 /// `[import]`.
@@ -135,6 +137,7 @@ impl MergeOwned for UiTable {
             migemo: other.migemo.or(self.migemo),
             migemo_dict: other.migemo_dict.or(self.migemo_dict),
             migemo_strict: other.migemo_strict.or(self.migemo_strict),
+            amount_format: other.amount_format.or(self.amount_format),
         }
     }
 }
@@ -321,6 +324,7 @@ impl ResolvePaths for UiTable {
             migemo: _,
             migemo_dict,
             migemo_strict: _,
+            amount_format: _,
         } = self;
         report.resolve_paths(resolver);
         resolver.resolve(migemo_dict);
@@ -564,6 +568,7 @@ mod tests {
                 migemo = false
                 migemo-dict = "~/migemo-dict"
                 migemo-strict = false
+                amount-format = "comma3dot"
 
                 [import]
                 rules = "import.yml"
@@ -601,6 +606,7 @@ mod tests {
                     migemo: Some(false),
                     migemo_dict: Some(PathBuf::from("/home/u/migemo-dict")),
                     migemo_strict: Some(false),
+                    amount_format: Some(AmountFormat::Comma3dot),
                 },
                 import: ImportTable {
                     rules: Some(dir.join("import.yml")),
@@ -638,6 +644,7 @@ mod tests {
                 },
                 migemo_dict: Some(PathBuf::from("/base-dict")),
                 migemo_strict: Some(false),
+                amount_format: Some(AmountFormat::Plain),
                 ..UiTable::default()
             })
             .import(ImportTable {
@@ -664,6 +671,7 @@ mod tests {
                 },
                 migemo: Some(false),
                 migemo_dict: Some(PathBuf::from("/over-dict")),
+                amount_format: Some(AmountFormat::Comma3dot),
                 ..UiTable::default()
             })
             .import(ImportTable {
@@ -703,6 +711,7 @@ mod tests {
                     migemo: Some(false),
                     migemo_dict: Some(PathBuf::from("/over-dict")),
                     migemo_strict: Some(false),
+                    amount_format: Some(AmountFormat::Comma3dot),
                 },
                 import: ImportTable {
                     rules: Some(PathBuf::from("/over.yml")),

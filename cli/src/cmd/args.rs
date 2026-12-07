@@ -473,6 +473,19 @@ struct UiArgs {
     )]
     migemo_strict: Option<bool>,
 
+    /// How the amounts are drawn.
+    ///
+    /// `ledger` writes each commodity as its `format` in the Ledger file
+    /// declares, such as `1,234.5 CHF` for `format 1,000.00 CHF`.
+    /// `comma3dot` and `plain` write every commodity that way instead.
+    /// Only the UI is affected: `balance` and `register` always print plain
+    /// decimals, so that their output stays easy to process.
+    ///
+    /// Defaults to `amount-format` in the `[ui]` table of the config file,
+    /// then to `ledger`.
+    #[arg(long, value_enum)]
+    amount_format: Option<crate::ui::report::AmountFormat>,
+
     #[command(flatten)]
     file: LedgerFileArgs,
 }
@@ -484,12 +497,14 @@ impl UiArgs {
             migemo,
             migemo_dict,
             migemo_strict,
+            amount_format,
         } = config.ui();
         Self {
             eval_options: self.eval_options.with_config(&report),
             migemo_dict: self.migemo_dict.or(migemo_dict),
             migemo: self.migemo.or(migemo),
             migemo_strict: self.migemo_strict.or(migemo_strict),
+            amount_format: self.amount_format.or(amount_format),
             file: self.file.with_config(config),
         }
     }
@@ -512,6 +527,7 @@ impl UiArgs {
         Ok(UiCmd {
             eval_options: self.eval_options.build()?,
             migemo,
+            amount_format: self.amount_format.unwrap_or_default(),
             source: self.file.build()?,
         })
     }
@@ -1054,6 +1070,31 @@ mod tests {
                 &config
             ),
             Ok(Some(migemo_options("dict", true, true)))
+        );
+    }
+
+    #[test]
+    fn ui_amount_format_comes_from_flag_then_ui_table() {
+        use crate::ui::report::AmountFormat;
+        let amount_format = |args: &[&str], config: &Config| {
+            let args = [&["ui"][..], args, &["a.ledger"]].concat();
+            match build_with(&args, config) {
+                Ok(Command::Ui(cmd)) => cmd.amount_format,
+                other => panic!("not ui: {other:?}"),
+            }
+        };
+        let none = Config::default();
+        assert_eq!(amount_format(&[], &none), AmountFormat::Ledger);
+        let config = Config::builder()
+            .ui(UiTable {
+                amount_format: Some(AmountFormat::Plain),
+                ..UiTable::default()
+            })
+            .build();
+        assert_eq!(amount_format(&[], &config), AmountFormat::Plain);
+        assert_eq!(
+            amount_format(&["--amount-format=comma3dot"], &config),
+            AmountFormat::Comma3dot
         );
     }
 
