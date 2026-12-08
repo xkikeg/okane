@@ -40,7 +40,7 @@ where
     E: ParserError<Input>
         + AddContext<Input, StrContext>
         + FromExternalError<Input, pretty_decimal::ParseError>
-        + FromExternalError<Input, chrono::ParseError>,
+        + FromExternalError<Input, primitive::InvalidDate>,
 {
     trace("posting::posting", move |input: &mut Input| {
         let clear_state = preceded(space0, metadata::clear_state).parse_next(input)?;
@@ -134,7 +134,7 @@ where
     E: ParserError<Input>
         + AddContext<Input, StrContext>
         + FromExternalError<Input, pretty_decimal::ParseError>
-        + FromExternalError<Input, chrono::ParseError>,
+        + FromExternalError<Input, primitive::InvalidDate>,
 {
     let amount = terminated(Deco::decorate_parser(expr::value_expr), space0).parse_next(input)?;
     let lot = lot(input)?;
@@ -163,7 +163,7 @@ where
     E: ParserError<Input>
         + AddContext<Input, StrContext>
         + FromExternalError<Input, pretty_decimal::ParseError>
-        + FromExternalError<Input, chrono::ParseError>,
+        + FromExternalError<Input, primitive::InvalidDate>,
 {
     space0.void().parse_next(input)?;
     let mut lot = syntax::Lot::default();

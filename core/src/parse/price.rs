@@ -49,7 +49,7 @@ where
     <I as Stream>::Token: AsChar + Clone,
     E: ParserError<I>
         + FromExternalError<I, pretty_decimal::ParseError>
-        + FromExternalError<I, chrono::ParseError>,
+        + FromExternalError<I, primitive::InvalidDate>,
 {
     trace(
         "price::price_db_entry",
