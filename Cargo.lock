@@ -264,17 +264,16 @@ dependencies = [
 [[package]]
 name = "bounded-static"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0beb903daa49b43bcafb5d5eebe633f9ad638d8b16cd08f95fb05ee7bd099321"
+source = "git+https://github.com/fujiapple852/bounded-static?rev=8a106d25b4e1d2ad644b0cb8309f589417fcedad#8a106d25b4e1d2ad644b0cb8309f589417fcedad"
 dependencies = [
  "bounded-static-derive",
+ "jiff 0.2.46",
 ]
 
 [[package]]
 name = "bounded-static-derive"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0af050e27e5d57aa14975f97fe47a134c46a390f91819f23a625319a7111bfa"
+source = "git+https://github.com/fujiapple852/bounded-static?rev=8a106d25b4e1d2ad644b0cb8309f589417fcedad#8a106d25b4e1d2ad644b0cb8309f589417fcedad"
 dependencies = [
  "proc-macro2",
  "quote",
