@@ -8,9 +8,12 @@ pub mod tracked;
 
 use std::{borrow::Cow, fmt};
 
-use bounded_static::{IntoBoundedStatic, ToBoundedStatic, ToStatic};
+use bounded_static::ToStatic;
 use derive_where::derive_where;
 use jiff::civil::{Date, DateTime};
+
+#[cfg(test)]
+use bounded_static::ToBoundedStatic;
 
 use decoration::Decoration;
 
@@ -384,7 +387,7 @@ pub enum Exchange<'i> {
 
 /// Price DB entry, which contains one commodity price
 /// in another commodity on a particular date time.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, ToStatic)]
 pub struct PriceDBEntry<'i> {
     pub datetime: DateTime,
     /// Target commodity of the price.
@@ -392,31 +395,4 @@ pub struct PriceDBEntry<'i> {
     /// The rate of the target commodity.
     /// 1 target == rate.
     pub rate: expr::Amount<'i>,
-}
-
-// Written by hand rather than `#[derive(ToStatic)]`, as bounded-static 0.8
-// can't derive it for a jiff field.
-// TODO: Derive it once bounded-static releases its `jiff` feature.
-impl ToBoundedStatic for PriceDBEntry<'_> {
-    type Static = PriceDBEntry<'static>;
-
-    fn to_static(&self) -> Self::Static {
-        PriceDBEntry {
-            datetime: self.datetime,
-            target: self.target.to_static(),
-            rate: self.rate.to_static(),
-        }
-    }
-}
-
-impl IntoBoundedStatic for PriceDBEntry<'_> {
-    type Static = PriceDBEntry<'static>;
-
-    fn into_static(self) -> Self::Static {
-        PriceDBEntry {
-            datetime: self.datetime,
-            target: self.target.into_static(),
-            rate: self.rate.into_static(),
-        }
-    }
 }

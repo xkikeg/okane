@@ -67,3 +67,10 @@ skip-tree = [
     #"ansi_term@0.11.0", # will be skipped along with _all_ of its direct and transitive dependencies
     #{ crate = "ansi_term@0.11.0", depth = 20 },
 ]
+
+[sources]
+allow-git = [
+    # bounded-static's jiff support is not released yet; see [patch.crates-io]
+    # in Cargo.toml. Remove once it is.
+    "https://github.com/fujiapple852/bounded-static",
+]
