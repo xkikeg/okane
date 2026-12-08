@@ -8,12 +8,9 @@ pub mod tracked;
 
 use std::{borrow::Cow, fmt};
 
-use bounded_static::ToStatic;
-use chrono::{NaiveDate, NaiveDateTime};
+use bounded_static::{IntoBoundedStatic, ToBoundedStatic, ToStatic};
 use derive_where::derive_where;
-
-#[cfg(test)]
-use bounded_static::ToBoundedStatic;
+use jiff::civil::{Date, DateTime};
 
 use decoration::Decoration;
 
@@ -163,9 +160,9 @@ pub enum CommodityDetail<'i> {
 #[derive_where(Debug, PartialEq, Eq)]
 pub struct Transaction<'i, Deco: Decoration> {
     /// Date when the transaction issued.
-    pub date: NaiveDate,
+    pub date: Date,
     /// Date when the transaction got effective, optional.
-    pub effective_date: Option<NaiveDate>,
+    pub effective_date: Option<Date>,
     /// Indiacates clearing state of the entire transaction.
     pub clear_state: ClearState,
     /// Transaction code (not necessarily unique).
@@ -199,7 +196,7 @@ impl Transaction<'_, plain::Ident> {
 
 impl<'i, Deco: Decoration> Transaction<'i, Deco> {
     /// Constructs minimal transaction.
-    pub fn new<T>(date: NaiveDate, payee: T) -> Self
+    pub fn new<T>(date: Date, payee: T) -> Self
     where
         T: Into<Cow<'i, str>>,
     {
@@ -345,7 +342,7 @@ impl<'i> From<expr::ValueExpr<'i>> for PostingAmount<'i, plain::Ident> {
 #[derive_where(Debug, PartialEq, Eq)]
 pub struct Lot<'i, Deco: Decoration> {
     pub price: Option<Deco::Decorated<Exchange<'i>>>,
-    pub date: Option<NaiveDate>,
+    pub date: Option<Date>,
     pub note: Option<Cow<'i, str>>,
 }
 
@@ -354,7 +351,7 @@ impl Lot<'_, plain::Ident> {
     fn to_static(&self) -> Lot<'static, plain::Ident> {
         Lot {
             price: self.price.to_static(),
-            date: self.date.to_static(),
+            date: self.date,
             note: self.note.to_static(),
         }
     }
@@ -387,12 +384,39 @@ pub enum Exchange<'i> {
 
 /// Price DB entry, which contains one commodity price
 /// in another commodity on a particular date time.
-#[derive(Debug, PartialEq, Eq, ToStatic)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct PriceDBEntry<'i> {
-    pub datetime: NaiveDateTime,
+    pub datetime: DateTime,
     /// Target commodity of the price.
     pub target: Cow<'i, str>,
     /// The rate of the target commodity.
     /// 1 target == rate.
     pub rate: expr::Amount<'i>,
+}
+
+// Written by hand rather than `#[derive(ToStatic)]`, as bounded-static 0.8
+// can't derive it for a jiff field.
+// TODO: Derive it once bounded-static releases its `jiff` feature.
+impl ToBoundedStatic for PriceDBEntry<'_> {
+    type Static = PriceDBEntry<'static>;
+
+    fn to_static(&self) -> Self::Static {
+        PriceDBEntry {
+            datetime: self.datetime,
+            target: self.target.to_static(),
+            rate: self.rate.to_static(),
+        }
+    }
+}
+
+impl IntoBoundedStatic for PriceDBEntry<'_> {
+    type Static = PriceDBEntry<'static>;
+
+    fn into_static(self) -> Self::Static {
+        PriceDBEntry {
+            datetime: self.datetime,
+            target: self.target.into_static(),
+            rate: self.rate.into_static(),
+        }
+    }
 }

@@ -6,8 +6,6 @@ use std::borrow::Cow;
 use std::io::BufRead;
 use std::io::BufReader;
 
-use chrono::NaiveDate;
-
 use super::amount::OwnedAmount;
 use super::config::{self, FieldKey};
 use super::error::{AnnotateImportError, ImportError, ImportErrorKind, IntoImportError};
@@ -104,15 +102,13 @@ fn extract_transaction(
         log::info!("skip empty date at line {}", pos.line());
         return Ok(None);
     }
-    let date = NaiveDate::parse_from_str(&datestr, config.format.date.as_str()).into_import_err(
-        ImportErrorKind::InvalidSource,
-        || {
+    let date = super::date::parse_date(config.format.date.as_str(), datestr.as_ref())
+        .into_import_err(ImportErrorKind::InvalidSource, || {
             format!(
                 "failed to parse {datestr} as date using format {}",
                 config.format.date
             )
-        },
-    )?;
+        })?;
     let original_payee = resolver.extract(FieldKey::Payee, r)?.into_import_err(
         ImportErrorKind::InvalidSource,
         "input doesn't have payee column",
