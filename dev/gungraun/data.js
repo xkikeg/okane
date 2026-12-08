@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796669425858,
+  "lastUpdate": 1796746618003,
   "repoUrl": "https://github.com/xkikeg/okane",
   "entries": {
     "Gungraun Benchmark": [
@@ -2041,6 +2041,95 @@ window.BENCHMARK_DATA = {
           {
             "name": "query_register::register/sort_date_cold",
             "value": 12532175,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_warm",
+            "value": 4838812,
+            "unit": "instructions"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "committer": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "distinct": false,
+          "id": "c7f549fae3ba4d20ba463014874825abcc570e9b",
+          "message": "parse: build dates from the parsed year, month and day\n\nprimitive::date matched the date, then parsed the matched text again\nwith chrono's strftime parser. It also tried `/` and `-` as alternatives,\nso a hyphenated date parsed its year twice.\n\nIt now reads the year once, takes either separator, and requires the\nsame one before the day. The date is built from those numbers with\nNaiveDate::from_ymd_opt. A date that doesn't exist fails with the new\nInvalidDate error, which names it (\"2024/02/30 is not a valid date\")\nwhere chrono only said \"input is out of range\".\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T17:14:37+01:00",
+          "tree_id": "e7af81fa321be7a4f5325c4e82f28d02134196d7",
+          "url": "https://github.com/xkikeg/okane/commit/c7f549fae3ba4d20ba463014874825abcc570e9b"
+        },
+        "date": 1796746616176,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "load_process::load_on_memory/small",
+            "value": 108456068,
+            "unit": "instructions"
+          },
+          {
+            "name": "load_process::process/small",
+            "value": 158896652,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical",
+            "value": 36232623,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical_pricedb",
+            "value": 34152546,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_up_to_date",
+            "value": 46984,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/date_range_middle20",
+            "value": 10422352,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/account_filter",
+            "value": 757983,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical",
+            "value": 26966692,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical_pricedb",
+            "value": 29101692,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/date_range_middle20",
+            "value": 1184149,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/default",
+            "value": 4838735,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_cold",
+            "value": 12532236,
             "unit": "instructions"
           },
           {
