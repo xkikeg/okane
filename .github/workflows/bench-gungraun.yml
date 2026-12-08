@@ -6,22 +6,32 @@ on:
   pull_request:
     branches:
       - main
+    # Adding the `bench` label runs the wall-time bench below.
+    types: [opened, synchronize, reopened, labeled]
 
 permissions:
   contents: read
 
 # Instruction counts from Valgrind (Callgrind), which shouldn't depend on the
-# runner's CPU, unlike the wall-time benches in ci.yml. This job only reports
-# for now: we run it alongside the wall-time benches to see how noisy it is
-# before deciding whether PRs should fail on it.
+# runner's CPU, unlike the wall-time benches in ci.yml. This is the bench that
+# checks PRs; the wall-time one runs only on main.
 #
 # PRs get two comparisons in the job summary: gungraun's own against the base
 # commit run on the same runner, and github-action-benchmark's against the
-# latest main result on gh-pages (dev/gungraun), which ran on another runner.
+# latest main result on gh-pages (dev/gungraun), which only reports.
+#
+# A bench executing more instructions than IR_LIMIT allows doesn't fail the
+# PR by itself: what matters is whether it got slower. It runs the wall-time
+# bench (the `wall-time` job), which takes ~30 minutes, on the base commit and
+# on the PR on one runner, and that decides. The `bench` label runs it too.
 jobs:
   gungraun:
     name: Run gungraun bench
+    # Labels other than `bench` change nothing here.
+    if: github.event.action != 'labeled' || github.event.label.name == 'bench'
     runs-on: ubuntu-latest
+    outputs:
+      regressed: ${{ steps.run.outputs.regressed }}
     permissions:
       # Push results to the gh-pages branch on main.
       contents: write
@@ -31,6 +41,9 @@ jobs:
       # Keep results of the base and the PR runs in one place, even though
       # the base run builds from another directory.
       GUNGRAUN_HOME: ${{ github.workspace }}/target/gungraun
+      # PRs that don't change the report code moved instruction counts by
+      # less than 1%; the CEL filter and jiff PRs moved some benches by 15-27%.
+      IR_LIMIT: 5%
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,26 +85,42 @@ jobs:
           CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" \
             cargo bench -p okane-core --bench report_gungraun -- --save-baseline=base
       - name: Run gungraun bench
+        id: run
         shell: bash
         run: |
           args=(--save-summary=pretty-json)
           if [[ "${{ steps.base.outcome }}" == "success" ]]; then
-            args+=(--baseline=base)
+            # gungraun fails after running every bench when a limit is
+            # exceeded, and counts the benches over it in its last line.
+            args+=(--baseline=base "--callgrind-limits=ir=$IR_LIMIT")
           fi
           # Plain text for the job summary.
-          GUNGRAUN_COLOR=never cargo bench -p okane-core --bench report_gungraun -- "${args[@]}" | tee gungraun.txt
+          status=0
+          GUNGRAUN_COLOR=never cargo bench -p okane-core --bench report_gungraun -- "${args[@]}" | tee gungraun.txt || status=$?
+          regressed=$(sed -nE 's/^Gungraun result: .* ([0-9]+) regressed;.*/\1/p' gungraun.txt | tail -n 1)
           {
             echo '## Gungraun bench'
             if [[ "${{ steps.base.outcome }}" == "success" ]]; then
-              echo "Compared against base commit $(git rev-parse --short HEAD^1) on the same runner."
+              echo "Compared against base commit $(git rev-parse --short HEAD^1) on the same runner, with a limit of +$IR_LIMIT instructions."
             else
               echo 'No comparison against the base commit.'
+            fi
+            if [[ "${regressed:-0}" -gt 0 ]]; then
+              echo
+              echo "**$regressed benches exceeded the limit: the wall-time bench decides.**"
             fi
             echo '```text'
             cat gungraun.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${regressed:-0}" -gt 0 ]]; then
+            echo "regressed=true" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Gungraun bench::$regressed benches executed more than +$IR_LIMIT instructions; see the wall-time bench."
+            exit 0
+          fi
+          exit "$status"
       - name: Convert gungraun summaries for github-action-benchmark
+        if: ${{ !cancelled() && hashFiles('target/gungraun/**/summary.json') != '' }}
         run: |
           find target/gungraun -name summary.json -print0 \
             | xargs -0 jq -s '[.[] | {
@@ -100,6 +129,7 @@ jobs:
                 value: .profiles[0].data.total.metrics.Ir.values.new
               }] | sort_by(.name)' > gungraun-bench.json
       - name: Store gungraun result
+        if: ${{ !cancelled() && hashFiles('gungraun-bench.json') != '' }}
         uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
         with:
           name: Gungraun Benchmark
@@ -117,6 +147,7 @@ jobs:
           fail-on-alert: false
           summary-always: true
       - name: Upload gungraun summaries
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gungraun-summary
@@ -124,3 +155,74 @@ jobs:
             gungraun.txt
             gungraun-bench.json
             target/gungraun/**/summary.json
+
+  wall-time:
+    name: Run wall-time bench against base
+    needs: gungraun
+    if: >-
+      github.event_name == 'pull_request' && needs.gungraun.result == 'success'
+      && (needs.gungraun.outputs.regressed == 'true'
+          || contains(github.event.pull_request.labels.*.name, 'bench'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      # The base and PR runs share target/, where report_bench caches its
+      # generated input. Always regenerate it so that the PR run never uses
+      # input written by the base commit's generator.
+      OKANE_BENCH_CREATE: '1'
+      # Results of the base and the PR runs, compared with each other rather
+      # than with the main history on gh-pages, which ran on other CPUs.
+      PR_BENCH_JSON: pr-bench.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # HEAD is the merge commit and HEAD^1 is the base branch.
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1.94.1
+        with:
+          toolchain: stable
+          target: x86_64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Show runner CPU
+        run: lscpu | grep -E '^(Model name|CPU\(s\)|L3 cache):'
+      - name: Run benchmark on base commit
+        # target/criterion is removed before and after: see the benchmark job
+        # in ci.yml for why restored criterion baselines break the output.
+        run: |
+          rm -rf target/criterion
+          git worktree add "$RUNNER_TEMP/base" HEAD^1
+          (cd "$RUNNER_TEMP/base" && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" \
+            cargo bench --bench decimal_bench --bench report_bench -- --output-format bencher) | tee base.txt
+          rm -rf target/criterion
+      - name: Store base benchmark result
+        uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
+        with:
+          name: Criterion.rs Benchmark
+          tool: 'cargo'
+          output-file-path: base.txt
+          external-data-json-path: ${{ env.PR_BENCH_JSON }}
+          auto-push: false
+      - name: Label base benchmark result with the base commit
+        # The action labels every entry with the PR head commit, and it
+        # ignores entries of the same commit when looking for the previous
+        # result. Relabel the base entry so the next step compares against it.
+        run: |
+          jq --arg sha "$(git rev-parse HEAD^1)" '.entries[][].commit.id = $sha' "$PR_BENCH_JSON" > "$PR_BENCH_JSON.tmp"
+          mv "$PR_BENCH_JSON.tmp" "$PR_BENCH_JSON"
+      - name: Run benchmark
+        run: cargo bench --bench decimal_bench --bench report_bench -- --output-format bencher | tee output.txt
+      - name: Compare with base commit
+        uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
+        with:
+          name: Criterion.rs Benchmark
+          tool: 'cargo'
+          output-file-path: output.txt
+          external-data-json-path: ${{ env.PR_BENCH_JSON }}
+          auto-push: false
+          # Same runner, but some benches still vary by about 10% from run to
+          # run (issue 625).
+          alert-threshold: '150%'
+          comment-on-alert: false
+          fail-on-alert: true
+          summary-always: true
