@@ -10,7 +10,6 @@ on:
 permissions:
   contents: write
   deployments: write
-  pull-requests: write
 
 jobs:
   test:
@@ -72,6 +71,12 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
   benchmark:
     name: Run report bench
+    # Wall time depends on the CPU of the runner, and GitHub's runners vary
+    # (issue 625), so a PR compared against main's history mostly compares
+    # machines. PRs are checked in bench-gungraun.yml instead, against their
+    # base commit on the same runner; this only keeps the wall-time history
+    # on gh-pages (dev/bench).
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,12 +104,13 @@ jobs:
           tool: 'cargo'
           output-file-path: output.txt
           auto-push: false
-          alert-threshold: '200%'
+          # Runners alone make the suite up to ~1.7x slower than the previous
+          # run, so only flag what is well beyond that.
+          alert-threshold: '300%'
           comment-on-alert: true
-          fail-on-alert: ${{ github.event_name == 'pull_request' }}
+          fail-on-alert: false
           alert-comment-cc-users: '@xkikeg'
           summary-always: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Push benchmark result
         run: git push 'https://xkikeg:${{ secrets.GITHUB_TOKEN }}@github.com/xkikeg/okane.git' gh-pages:gh-pages
-        if: github.event_name != 'pull_request'
