@@ -5,6 +5,8 @@
 //!
 //! As a library, [`okane-core`](https://crates.io/crates/okane-core) provides reusable functionalities.
 //! As oppose to that, this library mainly provides binary specific functionalities, mainly for integration tests.
+// Tests may build dates with the panicking const constructors that clippy.toml bans.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod cmd;
 mod format;

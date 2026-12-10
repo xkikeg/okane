@@ -9,8 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::NaiveDate;
 use clap::{Args, Subcommand};
+use jiff::civil::Date;
 
 use okane_core::report::query;
 
@@ -248,7 +248,7 @@ impl FlattenArgs {
 struct EvalArgs {
     /// Date of the price.
     #[arg(long)]
-    date: NaiveDate,
+    date: Date,
 
     #[command(flatten)]
     eval_options: EvalOptionsArgs,
@@ -527,20 +527,20 @@ struct EvalOptionsArgs {
     ///
     /// By default it points to the current local date.
     /// This value is used in `--current`, as well as currency conversion.
-    #[arg(long, visible_alias("now"),default_value_t = chrono::Local::now().date_naive())]
-    today: NaiveDate,
+    #[arg(long, visible_alias("now"),default_value_t = jiff::ZonedDateTime::now().date())]
+    today: Date,
 
     /// Beginning of date range (inclusive).
     ///
     /// If specified, only transaction with the date equals/after `--start` is considered.
     #[arg(long, visible_alias("begin"))]
-    start: Option<NaiveDate>,
+    start: Option<Date>,
 
     /// End of date range (exclusive).
     ///
     /// If specified, only transaction with the date before `--end` is considered.
     #[arg(long)]
-    end: Option<NaiveDate>,
+    end: Option<Date>,
 
     /// If specified, sets the end date to `--today`.
     ///
@@ -620,7 +620,7 @@ impl EvalOptionsArgs {
                     "--current and --end cannot be set simultaneously".to_string(),
                 ));
             }
-            (true, None) => Some(self.today.succ_opt().ok_or_else(|| {
+            (true, None) => Some(self.today.tomorrow().map_err(|_| {
                 InvalidFlagError(format!("cannot compute one day after today {}", self.today))
             })?),
             (false, end) => end,
@@ -645,6 +645,7 @@ mod tests {
 
     use assert_matches::assert_matches;
     use clap::Parser as _;
+    use jiff::civil::date;
 
     use crate::cmd::config;
 
@@ -923,10 +924,7 @@ mod tests {
             "-f",
             "a.ledger",
         ]));
-        assert_eq!(
-            cmd.eval_options.date_range.end,
-            NaiveDate::from_ymd_opt(2024, 4, 1)
-        );
+        assert_eq!(cmd.eval_options.date_range.end, Some(date(2024, 4, 1)));
     }
 
     #[test]
@@ -939,14 +937,8 @@ mod tests {
             "a.ledger",
         ]);
         let cmd = assert_matches!(cmd, Ok(Command::Register(cmd)) => cmd);
-        assert_eq!(
-            cmd.eval_options.date_range.start,
-            NaiveDate::from_ymd_opt(2024, 1, 1)
-        );
-        assert_eq!(
-            cmd.eval_options.date_range.end,
-            NaiveDate::from_ymd_opt(2024, 2, 1)
-        );
+        assert_eq!(cmd.eval_options.date_range.start, Some(date(2024, 1, 1)));
+        assert_eq!(cmd.eval_options.date_range.end, Some(date(2024, 2, 1)));
     }
 
     #[test]
@@ -960,7 +952,7 @@ mod tests {
 
     #[test]
     fn eval_options_reject_current_on_the_last_representable_day() {
-        let today = NaiveDate::MAX.to_string();
+        let today = Date::MAX.to_string();
         let err =
             build(&["balance", "--today", &today, "--current", "-f", "a.ledger"]).unwrap_err();
         assert_eq!(

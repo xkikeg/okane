@@ -268,7 +268,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0beb903daa49b43bcafb5d5eebe633f9ad638d8b16cd08f95fb05ee7bd099321"
 dependencies = [
  "bounded-static-derive",
- "chrono",
 ]
 
 [[package]]
@@ -377,10 +376,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -1819,7 +1816,6 @@ dependencies = [
  "assert_cmd",
  "assert_matches",
  "bumpalo",
- "chrono",
  "clap",
  "crossterm",
  "csv",
@@ -1829,6 +1825,7 @@ dependencies = [
  "encoding_rs_io",
  "env_logger",
  "indoc",
+ "jiff 1.1.0",
  "lazy_static",
  "lender",
  "log",
@@ -1870,7 +1867,6 @@ dependencies = [
  "bounded-static",
  "bumpalo",
  "bumpalo-intern",
- "chrono",
  "criterion",
  "ctor",
  "derive-where",
@@ -1880,6 +1876,7 @@ dependencies = [
  "gungraun",
  "indoc",
  "itoa",
+ "jiff 1.1.0",
  "lender",
  "log",
  "maplit",
