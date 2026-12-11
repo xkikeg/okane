@@ -31,6 +31,7 @@ env_logger.workspace = true
 lazy_static.workspace = true
 lender.workspace = true
 log.workspace = true
+migemo = "0.2.0"
 one-based = { version = "1.0.0", features = ["serde"] }
 path-slash = "0.2.1"
 pretty_decimal.workspace = true

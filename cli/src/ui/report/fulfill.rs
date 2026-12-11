@@ -67,7 +67,18 @@ fn apply_options<'ctx>(
     // The whole view is rebuilt from the new query and the old UI state, the
     // same way a reload rebuilds it — including re-running an open register.
     let snapshot = app.snapshot();
-    match super::build_app(ctx, ledger, &options, &app.source_display, Some(&snapshot)) {
+    // The migemo dictionary is the session's, not this app's: hand it to the
+    // app that replaces this one.
+    let translator = app.translator;
+    match super::build_app(
+        ctx,
+        ledger,
+        &options,
+        &app.source_display,
+        translator,
+        app.search_syntax,
+        Some(&snapshot),
+    ) {
         Ok(next) => *app = next,
         // Nothing was swapped in, so the report on screen is still the one its
         // options describe.
@@ -130,6 +141,7 @@ pub fn load_register<'ctx>(
 mod tests {
     use super::*;
 
+    use super::super::search::{SearchSyntax, Translator};
     use assert_matches::assert_matches;
     use bumpalo::Bump;
     use chrono::NaiveDate;
@@ -165,7 +177,16 @@ mod tests {
         ledger: &mut Ledger<'ctx>,
         options: &QueryOptions,
     ) -> App<'ctx> {
-        super::super::build_app(ctx, ledger, options, "test.ledger", None).unwrap()
+        super::super::build_app(
+            ctx,
+            ledger,
+            options,
+            "test.ledger",
+            Translator::PLAIN,
+            SearchSyntax::Regex,
+            None,
+        )
+        .unwrap()
     }
 
     /// The balance rows as `name: amount` text, which is what an options change

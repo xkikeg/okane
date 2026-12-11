@@ -4,6 +4,19 @@
 
 ### Added
 
+* CLI: `ui` can now search accounts and payees written in Japanese by romaji, through
+  [migemo](https://www.kaoriya.net/software/cmigemo/). Pass cmigemo's dictionary as
+  `--migemo-dict /usr/share/cmigemo/utf-8/migemo-dict` and `/`, `C-s` and `C-r` on both the
+  balance and register screens expand what you type into the regex matching the Japanese it stands
+  for, so `ginkou` finds `資産:銀行`. The expansion runs in-process through the
+  [migemo](https://crates.io/crates/migemo) crate, so cmigemo itself is not needed, and the
+  dictionary loads alongside the ledger so startup does not wait for it. It is loaded strictly,
+  refusing a malformed file; `--migemo-strict=false` repairs it as cmigemo does. `M-m` in the
+  search bar switches between romaji and plain regex search, shown in the prompt as `[migemo]` or
+  `[regex]`, and `--migemo=false` starts in regex mode. `migemo-dict`, `migemo` and
+  `migemo-strict` can be set in the `[ui]` table of the config file. Without a dictionary the
+  query is used as the regex, as before.
+
 ### Changed
 
 ### Fixed

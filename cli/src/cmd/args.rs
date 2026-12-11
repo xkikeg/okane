@@ -14,11 +14,11 @@ use clap::{Args, Subcommand};
 
 use okane_core::report::query;
 
-use super::config::{Config, ReportTable};
+use super::config::{Config, ReportTable, UiTable};
 use super::{
     AccountFilterMode, AccountsCmd, BalanceCmd, Command, ConversionMode, EvalCmd, EvalOptions,
-    FlattenCmd, FormatCmd, ImportCmd, ImportMode, InvalidFlagError, PrimitiveCmd, RegisterCmd,
-    SortKey, TagsCmd, UiCmd,
+    FlattenCmd, FormatCmd, ImportCmd, ImportMode, InvalidFlagError, MigemoOptions, PrimitiveCmd,
+    RegisterCmd, SortKey, TagsCmd, UiCmd,
 };
 use crate::build::CLAP_LONG_VERSION;
 
@@ -427,21 +427,91 @@ struct UiArgs {
     #[command(flatten)]
     eval_options: EvalOptionsArgs,
 
+    /// Migemo dictionary, to search by romaji.
+    ///
+    /// Given a dictionary, `/` and `C-s` search (of accounts on the balance
+    /// screen, payees on the register) can take a romaji query and match the
+    /// Japanese it stands for: typing `ginkou` finds `資産:銀行`. `M-m` in the
+    /// search bar switches between that and a plain regex search.
+    ///
+    /// It takes cmigemo's dictionary, such as
+    /// `/usr/share/cmigemo/utf-8/migemo-dict`, or a static `migemo-sdict`
+    /// saved from one, which loads faster. The query is expanded in-process;
+    /// cmigemo itself is not needed.
+    ///
+    /// Defaults to `migemo-dict` in the `[ui]` table of the config file.
+    #[arg(long, value_name = "FILE")]
+    migemo_dict: Option<PathBuf>,
+
+    /// Start the search in migemo (romaji) mode rather than regex mode.
+    ///
+    /// Either way `M-m` switches between them. Needs a `--migemo-dict`.
+    /// Defaults to `migemo` in the `[ui]` table of the config file, then to
+    /// true when there is a dictionary.
+    #[arg(
+        long,
+        value_name = "BOOL",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        action = clap::ArgAction::Set,
+    )]
+    migemo: Option<bool>,
+
+    /// Refuse a malformed `--migemo-dict` dictionary, instead of repairing it
+    /// as cmigemo does.
+    ///
+    /// `--migemo-strict=false` loads what cmigemo would. Defaults to
+    /// `migemo-strict` in the `[ui]` table of the config file, then to true.
+    #[arg(
+        long,
+        value_name = "BOOL",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        action = clap::ArgAction::Set,
+    )]
+    migemo_strict: Option<bool>,
+
     #[command(flatten)]
     file: LedgerFileArgs,
 }
 
 impl UiArgs {
     fn with_config(self, config: &Config) -> Self {
+        let UiTable {
+            report,
+            migemo,
+            migemo_dict,
+            migemo_strict,
+        } = config.ui();
         Self {
-            eval_options: self.eval_options.with_config(&config.ui()),
+            eval_options: self.eval_options.with_config(&report),
+            migemo_dict: self.migemo_dict.or(migemo_dict),
+            migemo: self.migemo.or(migemo),
+            migemo_strict: self.migemo_strict.or(migemo_strict),
             file: self.file.with_config(config),
         }
     }
 
     fn build(self) -> Result<UiCmd, InvalidFlagError> {
+        let migemo = match (self.migemo_dict, self.migemo) {
+            (None, Some(true)) => {
+                return Err(InvalidFlagError(
+                    "--migemo needs a dictionary: --migemo-dict, or migemo-dict in [ui] of the config file"
+                        .to_owned(),
+                ));
+            }
+            (None, _) => None,
+            (Some(dict), enabled) => Some(MigemoOptions {
+                dict,
+                strict: self.migemo_strict.unwrap_or(true),
+                enabled: enabled.unwrap_or(true),
+            }),
+        };
         Ok(UiCmd {
             eval_options: self.eval_options.build()?,
+            migemo,
             source: self.file.build()?,
         })
     }
@@ -809,9 +879,12 @@ mod tests {
                 exchange: Some("JPY".to_owned()),
                 ..ReportTable::default()
             })
-            .ui(ReportTable {
-                conversion: Some(ConversionMode::Historical),
-                ..ReportTable::default()
+            .ui(UiTable {
+                report: ReportTable {
+                    conversion: Some(ConversionMode::Historical),
+                    ..ReportTable::default()
+                },
+                ..UiTable::default()
             })
             .build();
         let cmd = build_with(&["ui"], &config);
@@ -912,6 +985,76 @@ mod tests {
         assert!(import_args(true, false, true).build().is_err());
         assert!(import_args(true, true, false).build().is_err());
         assert!(import_args(true, false, false).build().is_err());
+    }
+
+    fn ui_migemo(args: &[&str], config: &Config) -> Result<Option<MigemoOptions>, String> {
+        let args = [&["ui"][..], args, &["a.ledger"]].concat();
+        match build_with(&args, config) {
+            Ok(Command::Ui(cmd)) => Ok(cmd.migemo),
+            Ok(other) => panic!("not ui: {other:?}"),
+            Err(err) => Err(err.to_string()),
+        }
+    }
+
+    fn migemo_options(dict: &str, strict: bool, enabled: bool) -> MigemoOptions {
+        MigemoOptions {
+            dict: PathBuf::from(dict),
+            strict,
+            enabled,
+        }
+    }
+
+    #[test]
+    fn ui_migemo_flags_default_to_strict_and_enabled() {
+        let none = Config::default();
+        assert_eq!(ui_migemo(&[], &none), Ok(None));
+        for (flags, strict, enabled) in [
+            (&[][..], true, true),
+            (&["--migemo-strict"][..], true, true),
+            (&["--migemo-strict=false"][..], false, true),
+            (&["--migemo"][..], true, true),
+            (&["--migemo=false"][..], true, false),
+        ] {
+            let args = [&["--migemo-dict", "dict"][..], flags].concat();
+            assert_eq!(
+                ui_migemo(&args, &none),
+                Ok(Some(migemo_options("dict", strict, enabled))),
+                "{flags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ui_migemo_needs_a_dictionary() {
+        let none = Config::default();
+        let err = ui_migemo(&["--migemo"], &none).unwrap_err();
+        assert!(err.contains("--migemo needs a dictionary"), "{err}");
+        // Turning off what is not there is fine, as is strictness for it.
+        assert_eq!(ui_migemo(&["--migemo=false"], &none), Ok(None));
+        assert_eq!(ui_migemo(&["--migemo-strict=false"], &none), Ok(None));
+    }
+
+    #[test]
+    fn ui_migemo_flags_come_from_ui_table_then_command_line() {
+        let config = Config::builder()
+            .ui(UiTable {
+                migemo: Some(false),
+                migemo_dict: Some(PathBuf::from("/config/dict")),
+                migemo_strict: Some(false),
+                ..UiTable::default()
+            })
+            .build();
+        assert_eq!(
+            ui_migemo(&[], &config),
+            Ok(Some(migemo_options("/config/dict", false, false)))
+        );
+        assert_eq!(
+            ui_migemo(
+                &["--migemo", "--migemo-strict", "--migemo-dict", "dict"],
+                &config
+            ),
+            Ok(Some(migemo_options("dict", true, true)))
+        );
     }
 
     #[test]

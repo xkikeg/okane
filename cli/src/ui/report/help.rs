@@ -55,6 +55,7 @@ fn searching(what: &'static str) -> Section {
             binding("/", what),
             binding("n, N", "next / previous match, once fixed"),
             binding("C-s, C-r", "incremental search forward / back"),
+            binding("M-m", "switch romaji (migemo) / regex"),
             binding("Esc", "leave the search"),
         ],
     }
@@ -157,7 +158,10 @@ mod tests {
     use super::super::app::App;
     use super::super::event::key_to_message;
     use super::super::register::RegisterScope;
-    use super::super::search::{Search, SearchIntent, SearchMatch, SearchMode, SearchPhase};
+
+    use super::super::search::{
+        Search, SearchIntent, SearchMatch, SearchMode, SearchPhase, SearchSyntax, Translator,
+    };
     use super::super::testing::{make_account, query_state};
 
     #[test]
@@ -206,15 +210,19 @@ mod tests {
     ///
     /// Both apps carry a fixed search so the `n`/`N` bindings — which only mean
     /// "next match" once a search has been submitted — are checked in the state
-    /// they belong to; every other key falls through that phase unchanged.
+    /// they belong to; every other key falls through that phase unchanged. They
+    /// also have migemo, which `M-m` needs.
     #[test]
     fn every_documented_key_is_mapped() {
         let arena = Bump::new();
         let (_ctx, account) = make_account(&arena, "Assets:Cash");
 
-        let mut balance = App::new("test".to_owned(), Vec::new(), query_state());
+        let translator = Translator::migemo(crate::ui::migemo::tests::tiny_dict());
+        let mut balance = App::new("test".to_owned(), Vec::new(), query_state())
+            .with_search(&translator, SearchSyntax::Migemo);
         balance.balance.search.active = Some(fixed_search());
-        let mut register = App::new("test".to_owned(), Vec::new(), query_state());
+        let mut register = App::new("test".to_owned(), Vec::new(), query_state())
+            .with_search(&translator, SearchSyntax::Migemo);
         register.show_register(RegisterScope::Single(account), Vec::new());
         if let Screen::Register(view) = &mut register.screen {
             view.search.active = Some(fixed_search());
@@ -265,9 +273,10 @@ mod tests {
             "End" => (KeyCode::End, KeyModifiers::NONE),
             "F1" => (KeyCode::F(1), KeyModifiers::NONE),
             "F5" => (KeyCode::F(5), KeyModifiers::NONE),
-            _ => match label.strip_prefix("C-") {
-                Some(c) => (KeyCode::Char(one_char(c)?), KeyModifiers::CONTROL),
-                None => (KeyCode::Char(one_char(label)?), KeyModifiers::NONE),
+            _ => match (label.strip_prefix("C-"), label.strip_prefix("M-")) {
+                (Some(c), _) => (KeyCode::Char(one_char(c)?), KeyModifiers::CONTROL),
+                (_, Some(c)) => (KeyCode::Char(one_char(c)?), KeyModifiers::ALT),
+                _ => (KeyCode::Char(one_char(label)?), KeyModifiers::NONE),
             },
         };
         Some(KeyEvent::new(code, modifiers))

@@ -59,6 +59,14 @@ $ okane ui -f /path/to/file.ledger
 
 最初の画面はフラットなアカウントごとの残高リストです。`t` でアカウントの親子関係を考慮したツリー表示に切り替わり、`space` で選択中のサブツリーを、`x` で全体を折りたたみます。`/`, `C-s`, `C-r` でアカウント名を検索でき (それぞれ Vim 風、Emacs 風になっています)、`Enter` で選択したアカウントの仕訳帳を開きます。仕訳帳でも同じキーで摘要と日付を検索できます (例えば `/2024-03` で3月に移動します)。`r` でファイルを読み込み直すので、UIを開いたままファイルを編集できます。終了は `q` です。`?` で各種操作を確認できます。
 
+`--migemo-dict` に [cmigemo](https://www.kaoriya.net/software/cmigemo/) の辞書を渡すと、日本語のアカウント名や摘要をローマ字で検索できます。入力した文字列は正規表現に展開されるので、`ginkou` で `資産:銀行` が見つかります。展開は [migemo](https://crates.io/crates/migemo) クレートで行うため、cmigemo 本体はいりません。
+
+```shell
+$ okane ui --migemo-dict /usr/share/cmigemo/utf-8/migemo-dict -f /path/to/file.ledger
+```
+
+検索バーでは `M-m` でローマ字検索と通常の正規表現検索を切り替えられます (migemo は正規表現の記号をエスケープするため)。今どちらなのかはプロンプトに `[migemo] /`、`[regex] /` のように表示されます。`--migemo=false` を付けると正規表現検索で始まります。辞書は読み込み時に検査され、壊れていればエラーになります。cmigemo と同じように修復して読むには `--migemo-strict=false` を指定します。辞書のパスは設定ファイルの `[ui]` に `migemo-dict = "..."` と書いておくこともできます。
+
 `balance` や `register` と同じ評価用オプションが使えるので、通貨換算や日付指定も可能です。
 
 ```shell
@@ -91,6 +99,7 @@ sort = "date"
 
 [ui]
 conversion = "up-to-date"
+migemo-dict = "/usr/share/cmigemo/utf-8/migemo-dict"
 
 [import]
 rules = "import.yml"      # -r / --rules
