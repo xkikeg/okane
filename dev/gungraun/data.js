@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797403859506,
+  "lastUpdate": 1797416088660,
   "repoUrl": "https://github.com/xkikeg/okane",
   "entries": {
     "Gungraun Benchmark": [
@@ -2313,6 +2313,95 @@ window.BENCHMARK_DATA = {
           {
             "name": "query_register::register/sort_date_warm",
             "value": 4838812,
+            "unit": "instructions"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "committer": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "distinct": true,
+          "id": "160f132917866bf51e925314f8d024abb036ed70",
+          "message": "Migrate from chrono to jiff\n\nchrono is no longer actively maintained; move all date handling to jiff.\n\n- NaiveDate -> jiff::civil::Date, NaiveDateTime -> civil::DateTime.\n- The Ledger date parser builds the date with civil::Date::new instead\n  of NaiveDate::from_ymd_opt.\n- Tests use jiff::civil::date(y, m, d) instead of from_ymd_opt().unwrap()\n  and drop their local date() helpers.\n- The UI form parses dates with jiff's ISO 8601 FromStr, matching what\n  --start/--end accept on the command line.\n- Dates are displayed with jiff's strftime(\"%Y/%m/%d\").\n- camt053 DtTm keeps the local date as written, for both numeric and Z\n  offsets (civil::DateTime alone rejects Z). It still requires a time.\n- The price DB tracks the staleness of a conversion path as the date of\n  its oldest rate, in Reverse. The query date is fixed and every rate is\n  on or before it, so this orders paths as the duration since that rate\n  did, without computing a duration on every Dijkstra edge. A new test\n  checks that the fresher of two equally long paths wins.\n- bounded-static goes to 0.9 with its jiff feature, so PriceDBEntry\n  still derives ToStatic. pretty_decimal goes to 0.4, which implements\n  bounded-static 0.9's traits.\n- Import formats and Viseca dates parse with jiff's strptime, which\n  reads a two-digit year (%y) as 1969-2068, where chrono read it as\n  1970-2069.\n- Drop the cargo-deny exception for unmaintained chrono (RUSTSEC-2026-0543).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T11:12:52+01:00",
+          "tree_id": "dcc874f0b38b1f791887525a35acd9309dda5005",
+          "url": "https://github.com/xkikeg/okane/commit/160f132917866bf51e925314f8d024abb036ed70"
+        },
+        "date": 1797416087094,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "load_process::load_on_memory/small",
+            "value": 108476003,
+            "unit": "instructions"
+          },
+          {
+            "name": "load_process::process/small",
+            "value": 159210477,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical",
+            "value": 38249245,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical_pricedb",
+            "value": 36312774,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_up_to_date",
+            "value": 48732,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/date_range_middle20",
+            "value": 11280960,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/account_filter",
+            "value": 716009,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical",
+            "value": 29300489,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical_pricedb",
+            "value": 31553859,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/date_range_middle20",
+            "value": 1412174,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/default",
+            "value": 5138760,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_cold",
+            "value": 13676960,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_warm",
+            "value": 5138837,
             "unit": "instructions"
           }
         ]
