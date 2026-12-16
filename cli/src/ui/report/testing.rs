@@ -34,6 +34,7 @@ pub(super) fn options() -> QueryOptions {
         today: date(2024, 6, 1),
         start: None,
         end: None,
+        amount_format: Default::default(),
     }
 }
 
