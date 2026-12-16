@@ -12,7 +12,6 @@ use crate::{
     report::eval::EvalError,
     syntax::{
         self,
-        decoration::AsUndecorated,
         tracked::{Tracked, TrackedSpan},
     },
 };

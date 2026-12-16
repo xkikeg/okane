@@ -58,7 +58,8 @@ where
             }
             LedgerStatement::Txn(txn) => {
                 for posting in &txn.posts {
-                    ctx.accounts.ensure(&posting.account);
+                    ctx.accounts
+                        .ensure(posting.as_undecorated().account.as_undecorated());
                 }
             }
             _ => (),
