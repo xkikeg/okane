@@ -171,7 +171,7 @@ mod tests {
                     LedgerEntry {
                         separation: Separation::Immediate,
                         statement: LedgerStatement::Txn(syntax::Transaction {
-                            posts: vec![syntax::Posting::new_untracked("Expenses:Grocery")],
+                            posts: vec![syntax::Posting::new_untracked("Expenses:Grocery").into()],
                             ..syntax::Transaction::new(date(2024, 4, 10), "Migros",)
                         }),
                     }
@@ -185,7 +185,7 @@ mod tests {
                     LedgerEntry {
                         separation: Separation::Immediate,
                         statement: LedgerStatement::Txn(syntax::Transaction {
-                            posts: vec![syntax::Posting::new_untracked("Expenses:Grocery")],
+                            posts: vec![syntax::Posting::new_untracked("Expenses:Grocery").into()],
                             ..syntax::Transaction::new(date(2024, 4, 20), "Coop")
                         }),
                     }

@@ -5,7 +5,7 @@ use pretty_decimal::PrettyDecimal;
 use rust_decimal::Decimal;
 
 use okane_core::report::{self, ReportContext};
-use okane_core::syntax::{self, display::DisplayContext};
+use okane_core::syntax::{self, decoration::Decorated, display::DisplayContext, expr::ValueExpr};
 
 use super::amount::{AmountRef, BorrowedAmount, OwnedAmount};
 use super::config::{HiddenFee, HiddenFeeCondition, HiddenFeeRate};
@@ -355,10 +355,9 @@ impl Txn {
                 PostingType::Main => syntax::Posting {
                     clear_state: syntax::ClearState::Uncleared,
                     amount: Some(p.amount.into_syntax(opts)),
-                    balance: self
-                        .balance
-                        .as_ref()
-                        .map(|x| into_syntax_amount(x.to_borrowed(), opts).into()),
+                    balance: self.balance.as_ref().map(|x| {
+                        Decorated::from(ValueExpr::from(into_syntax_amount(x.to_borrowed(), opts)))
+                    }),
                     metadata: Vec::new(),
                     ..syntax::Posting::new_untracked(src_account)
                 },
@@ -390,7 +389,7 @@ impl Txn {
                     ..syntax::Posting::new_untracked(LABEL_ADJUSTMENTS)
                 },
             };
-            postings.push(sp);
+            postings.push(sp.into());
         }
         let mut metadata: Vec<syntax::Metadata<'_>> = self
             .comments
@@ -562,10 +561,10 @@ impl<'a> PostingAmount<'a> {
     /// Gets the syntax version of posting.
     fn into_syntax(self, opts: &'a Options) -> syntax::plain::PostingAmount<'a> {
         syntax::PostingAmount {
-            amount: into_syntax_amount(self.amount, opts).into(),
+            amount: Decorated::from(ValueExpr::from(into_syntax_amount(self.amount, opts))),
             cost: self
                 .rate
-                .map(|x| syntax::Exchange::Rate(into_syntax_amount(x, opts).into())),
+                .map(|x| syntax::Exchange::Rate(into_syntax_amount(x, opts).into()).into()),
             lot: syntax::Lot::default(),
         }
     }
@@ -981,13 +980,15 @@ mod tests {
             let commission = got
                 .posts
                 .iter()
-                .find(|p| p.account == "Assets:Points")
+                .map(|p| p.as_undecorated())
+                .find(|p| p.account.as_undecorated() == "Assets:Points")
                 .expect("a posting to the overridden charge_account must exist");
             let amount = match &commission
                 .amount
                 .as_ref()
                 .expect("commission posting must have an amount")
                 .amount
+                .as_undecorated()
             {
                 syntax::expr::ValueExpr::Amount(amount) => amount,
                 other => panic!("unexpected value expr: {other:?}"),
@@ -1011,11 +1012,14 @@ mod tests {
             assert_eq!(
                 amount.into_syntax(&Options::default()),
                 syntax::PostingAmount {
-                    amount: syntax_amount(PrettyDecimal::unformatted(dec!(-10.00)), "USD"),
-                    cost: Some(syntax::Exchange::Rate(syntax_amount(
-                        PrettyDecimal::unformatted(dec!(100)),
-                        "JPY"
-                    ))),
+                    amount: syntax_amount(PrettyDecimal::unformatted(dec!(-10.00)), "USD").into(),
+                    cost: Some(
+                        syntax::Exchange::Rate(syntax_amount(
+                            PrettyDecimal::unformatted(dec!(100)),
+                            "JPY"
+                        ))
+                        .into()
+                    ),
                     lot: syntax::Lot::default(),
                 },
             );
@@ -1041,11 +1045,14 @@ mod tests {
             assert_eq!(
                 amount.into_syntax(&options),
                 syntax::PostingAmount {
-                    amount: syntax_amount(PrettyDecimal::unformatted(dec!(-10.00)), "USD"),
-                    cost: Some(syntax::Exchange::Rate(syntax_amount(
-                        PrettyDecimal::unformatted(dec!(100)),
-                        "JPY"
-                    ))),
+                    amount: syntax_amount(PrettyDecimal::unformatted(dec!(-10.00)), "USD").into(),
+                    cost: Some(
+                        syntax::Exchange::Rate(syntax_amount(
+                            PrettyDecimal::unformatted(dec!(100)),
+                            "JPY"
+                        ))
+                        .into()
+                    ),
                     lot: syntax::Lot::default(),
                 },
             );

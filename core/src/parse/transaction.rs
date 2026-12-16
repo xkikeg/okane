@@ -113,13 +113,15 @@ mod tests {
                                 amount: syntax::expr::ValueExpr::Amount(syntax::expr::Amount {
                                     value: PrettyDecimal::comma3dot(dec!(123456.78)),
                                     commodity: Cow::Borrowed("USD"),
-                                }),
+                                })
+                                .into(),
                                 cost: None,
                                 lot: syntax::Lot::default(),
                             }),
                             ..Posting::new_untracked("Expense A")
-                        },
-                        Posting::new_untracked("Liabilities B")
+                        }
+                        .into(),
+                        Posting::new_untracked("Liabilities B").into()
                     ],
                     ..Transaction::new(date(2022, 1, 23), "")
                 }
@@ -158,7 +160,8 @@ mod tests {
                                 amount: syntax::expr::ValueExpr::Amount(syntax::expr::Amount {
                                     value: PrettyDecimal::comma3dot(dec!(-123456.78)),
                                     commodity: Cow::Borrowed("USD"),
-                                }),
+                                })
+                                .into(),
                                 cost: None,
                                 lot: syntax::Lot::default(),
                             }),
@@ -170,31 +173,40 @@ mod tests {
                                 },
                             ],
                             ..Posting::new_untracked("Expense A")
-                        },
+                        }
+                        .into(),
                         Posting {
                             amount: Some(PostingAmount {
                                 amount: syntax::expr::ValueExpr::Amount(syntax::expr::Amount {
                                     value: PrettyDecimal::unformatted(dec!(12)),
                                     commodity: Cow::Borrowed("JPY"),
-                                }),
+                                })
+                                .into(),
                                 cost: None,
                                 lot: syntax::Lot::default(),
                             }),
-                            balance: Some(syntax::expr::ValueExpr::Amount(syntax::expr::Amount {
-                                value: PrettyDecimal::plain(dec!(-1000)),
-                                commodity: Cow::Borrowed("CHF"),
-                            })),
+                            balance: Some(
+                                syntax::expr::ValueExpr::Amount(syntax::expr::Amount {
+                                    value: PrettyDecimal::plain(dec!(-1000)),
+                                    commodity: Cow::Borrowed("CHF"),
+                                })
+                                .into()
+                            ),
                             metadata: vec![syntax::Metadata::WordTags(vec![
                                 Cow::Borrowed("tag1"),
                                 Cow::Borrowed("他のタグ")
                             ]),],
                             ..Posting::new_untracked("Liabilities B")
-                        },
+                        }
+                        .into(),
                         Posting {
-                            balance: Some(syntax::expr::ValueExpr::Amount(syntax::expr::Amount {
-                                value: PrettyDecimal::unformatted(dec!(0)),
-                                commodity: Cow::Borrowed(""),
-                            })),
+                            balance: Some(
+                                syntax::expr::ValueExpr::Amount(syntax::expr::Amount {
+                                    value: PrettyDecimal::unformatted(dec!(0)),
+                                    commodity: Cow::Borrowed(""),
+                                })
+                                .into()
+                            ),
                             metadata: vec![
                                 syntax::Metadata::Comment(Cow::Borrowed("Cのノート")),
                                 syntax::Metadata::Comment(Cow::Borrowed("これなんだっけ")),
@@ -202,6 +214,7 @@ mod tests {
 
                             ..Posting::new_untracked("Assets C")
                         }
+                        .into()
                     ],
                     ..Transaction::new(date(2022, 1, 23), "")
                 }

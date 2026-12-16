@@ -6,6 +6,15 @@
 
 ### Changed
 
+* `okane-core` syntax types are now covariant over their lifetime, so e.g. a
+  `plain::Transaction<'static>` can be used as a `plain::Transaction<'i>`.
+  Breaking: decorated fields (`Transaction::posts`, `Posting::account` and `balance`,
+  `PostingAmount::amount` and `cost`, `Lot::price`) are now `decoration::Decorated<T, Deco>`
+  for both decorations, replacing the `Decoration::Decorated<T>` associated type, under which
+  `plain` fields were the bare `T`. Wrap plain values with `.into()` / `Decorated::from`, and
+  read them with `as_undecorated()`. `tracked::Tracked<T>` is now an alias of
+  `Decorated<T, Tracking>`. The `AsUndecorated` trait is removed: `as_undecorated()` is now a
+  method of `Decorated`.
 * `okane-core` uses [jiff](https://crates.io/crates/jiff) instead of chrono, which is no longer
   maintained: dates are `jiff::civil::Date`, `PriceDBEntry::datetime` is `jiff::civil::DateTime`.
 * `import`: `date` formats in the import config, and Viseca statement dates, are read by

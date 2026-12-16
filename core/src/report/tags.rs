@@ -67,7 +67,7 @@ where
                     collect_metadata(&mut collected, query, metadata);
                 }
                 for posting in &txn.posts {
-                    for metadata in &posting.metadata {
+                    for metadata in &posting.as_undecorated().metadata {
                         collect_metadata(&mut collected, query, metadata);
                     }
                 }

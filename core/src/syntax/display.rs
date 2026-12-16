@@ -4,7 +4,6 @@ use super::*;
 
 use std::collections::HashMap;
 
-use decoration::AsUndecorated;
 use expr::Visitable;
 
 use pretty_decimal::PrettyDecimal;
@@ -569,17 +568,20 @@ mod tests {
                 clear_state: ClearState::Uncleared,
                 code: None,
                 payee: Cow::Borrowed("Example Grocery"),
-                posts: vec![Posting {
-                    account: Cow::Borrowed("Assets"),
-                    clear_state: ClearState::Uncleared,
-                    amount: Some(PostingAmount {
-                        amount: amount(dec!(123.45), "USD"),
-                        cost: None,
-                        lot: Lot::default(),
-                    }),
-                    balance: None,
-                    metadata: vec![Metadata::Comment("single-line".into()),],
-                }],
+                posts: vec![
+                    Posting {
+                        account: Cow::Borrowed("Assets").into(),
+                        clear_state: ClearState::Uncleared,
+                        amount: Some(PostingAmount {
+                            amount: amount(dec!(123.45), "USD").into(),
+                            cost: None,
+                            lot: Lot::default(),
+                        }),
+                        balance: None,
+                        metadata: vec![Metadata::Comment("single-line".into()),],
+                    }
+                    .into()
+                ],
                 metadata: vec![
                     Metadata::Comment("multi\nline\ntext\n".into()),
                     Metadata::Comment("works\nfine".into()),
@@ -603,51 +605,51 @@ mod tests {
     fn posting_non_expr() {
         let all = Posting {
             amount: Some(PostingAmount {
-                amount: amount(1234, "USD"),
-                cost: Some(Exchange::Rate(amount(dec!(100.00), "JPY"))),
+                amount: amount(1234, "USD").into(),
+                cost: Some(Exchange::Rate(amount(dec!(100.00), "JPY")).into()),
                 lot: plain::Lot {
-                    price: Some(Exchange::Rate(amount(dec!(1.1), "USD"))),
+                    price: Some(Exchange::Rate(amount(dec!(1.1), "USD")).into()),
                     date: Some(date(2022, 5, 20)),
                     note: Some(Cow::Borrowed("printable note")),
                 },
             }),
-            balance: Some(amount(1234, "USD")),
+            balance: Some(amount(1234, "USD").into()),
             ..Posting::new_untracked("Account")
         };
         let costbalance = Posting {
             amount: Some(PostingAmount {
-                amount: amount(1234, "USD"),
-                cost: Some(Exchange::Rate(amount(100, "JPY"))),
+                amount: amount(1234, "USD").into(),
+                cost: Some(Exchange::Rate(amount(100, "JPY")).into()),
                 lot: plain::Lot::default(),
             }),
-            balance: Some(amount(1234, "USD")),
+            balance: Some(amount(1234, "USD").into()),
             ..Posting::new_untracked("Account")
         };
         let total = Posting {
             amount: Some(PostingAmount {
-                amount: amount(1234, "USD"),
-                cost: Some(Exchange::Total(amount(100, "JPY"))),
+                amount: amount(1234, "USD").into(),
+                cost: Some(Exchange::Total(amount(100, "JPY")).into()),
                 lot: plain::Lot::default(),
             }),
             ..Posting::new_untracked("Account")
         };
         let nocost = Posting {
             amount: Some(PostingAmount {
-                amount: amount(1234, "USD"),
+                amount: amount(1234, "USD").into(),
                 cost: None,
                 lot: plain::Lot::default(),
             }),
-            balance: Some(amount(1234, "USD")),
+            balance: Some(amount(1234, "USD").into()),
             ..Posting::new_untracked("Account")
         };
         let noamount = plain::Posting {
             amount: None,
-            balance: Some(amount(1234, "USD")),
+            balance: Some(amount(1234, "USD").into()),
             ..Posting::new_untracked("Account")
         };
         let zerobalance = plain::Posting {
             amount: None,
-            balance: Some(amount(0, "")),
+            balance: Some(amount(0, "").into()),
             ..Posting::new_untracked("Account")
         };
 

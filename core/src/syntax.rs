@@ -15,7 +15,7 @@ use jiff::civil::{Date, DateTime};
 #[cfg(test)]
 use bounded_static::ToBoundedStatic;
 
-use decoration::Decoration;
+use decoration::{Decorated, Decoration};
 
 /// How an entry is separated from the preceding entry.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -62,6 +62,15 @@ impl LedgerEntry<'_, plain::Ident> {
             statement: self.statement.to_static(),
         }
     }
+}
+
+/// Fails to compile if [`LedgerEntry`] (and so every syntax type in it)
+/// stops being covariant over `'i`, e.g. by putting `'i` behind an associated type.
+#[allow(dead_code)]
+fn assert_covariant<'a, Deco: Decoration>(
+    entry: LedgerEntry<'static, Deco>,
+) -> LedgerEntry<'a, Deco> {
+    entry
 }
 
 /// Top-level statement of the LedgerFile.
@@ -173,7 +182,7 @@ pub struct Transaction<'i, Deco: Decoration> {
     /// Label of the transaction, often the opposite party of the transaction.
     pub payee: Cow<'i, str>,
     /// Postings of the transaction, could be empty.
-    pub posts: Vec<Deco::Decorated<Posting<'i, Deco>>>,
+    pub posts: Vec<Decorated<Posting<'i, Deco>, Deco>>,
     /// Transaction level metadata.
     pub metadata: Vec<Metadata<'i>>,
 }
@@ -183,7 +192,7 @@ impl Transaction<'_, plain::Ident> {
     fn to_static(&self) -> Transaction<'static, plain::Ident> {
         let mut posts = Vec::new();
         for p in &self.posts {
-            posts.push(p.to_static());
+            posts.push(Decorated::from(p.as_undecorated().to_static()));
         }
         Transaction {
             date: self.date,
@@ -219,13 +228,13 @@ impl<'i, Deco: Decoration> Transaction<'i, Deco> {
 /// Posting in a transaction to represent a particular account amount increase / decrease.
 pub struct Posting<'i, Deco: Decoration> {
     /// Account of the post target.
-    pub account: Deco::Decorated<Cow<'i, str>>,
+    pub account: Decorated<Cow<'i, str>, Deco>,
     /// Posting specific ClearState.
     pub clear_state: ClearState,
     /// Amount of the posting.
     pub amount: Option<PostingAmount<'i, Deco>>,
     /// Balance after the transaction of the specified account.
-    pub balance: Option<Deco::Decorated<expr::ValueExpr<'i>>>,
+    pub balance: Option<Decorated<expr::ValueExpr<'i>, Deco>>,
     /// Metadata information such as comment or tag.
     pub metadata: Vec<Metadata<'i>>,
 }
@@ -249,7 +258,7 @@ impl<'i> Posting<'i, plain::Ident> {
         T: Into<Cow<'i, str>>,
     {
         Posting {
-            account: account.into(),
+            account: Decorated::from(account.into()),
             clear_state: ClearState::default(),
             amount: None,
             balance: None,
@@ -259,7 +268,7 @@ impl<'i> Posting<'i, plain::Ident> {
 }
 
 impl<'i, Deco: Decoration> Posting<'i, Deco> {
-    pub fn new(account: Deco::Decorated<Cow<'i, str>>) -> Self {
+    pub fn new(account: Decorated<Cow<'i, str>, Deco>) -> Self {
         Posting {
             account,
             clear_state: ClearState::default(),
@@ -315,8 +324,8 @@ pub enum MetadataValue<'i> {
 /// - lot information.
 #[derive_where(Debug, PartialEq, Eq)]
 pub struct PostingAmount<'i, Deco: Decoration> {
-    pub amount: Deco::Decorated<expr::ValueExpr<'i>>,
-    pub cost: Option<Deco::Decorated<Exchange<'i>>>,
+    pub amount: Decorated<expr::ValueExpr<'i>, Deco>,
+    pub cost: Option<Decorated<Exchange<'i>, Deco>>,
     pub lot: Lot<'i, Deco>,
 }
 
@@ -334,7 +343,7 @@ impl PostingAmount<'_, plain::Ident> {
 impl<'i> From<expr::ValueExpr<'i>> for PostingAmount<'i, plain::Ident> {
     fn from(v: expr::ValueExpr<'i>) -> Self {
         PostingAmount {
-            amount: v,
+            amount: v.into(),
             cost: None,
             lot: Lot::default(),
         }
@@ -344,7 +353,7 @@ impl<'i> From<expr::ValueExpr<'i>> for PostingAmount<'i, plain::Ident> {
 /// Lot information is a set of metadata to record the original lot which the commodity is acquired with.
 #[derive_where(Debug, PartialEq, Eq)]
 pub struct Lot<'i, Deco: Decoration> {
-    pub price: Option<Deco::Decorated<Exchange<'i>>>,
+    pub price: Option<Decorated<Exchange<'i>, Deco>>,
     pub date: Option<Date>,
     pub note: Option<Cow<'i, str>>,
 }

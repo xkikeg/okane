@@ -19,7 +19,10 @@ use crate::{
         combinator::{cond_else, has_peek},
         expr, metadata, primitive,
     },
-    syntax::{self, decoration::Decoration},
+    syntax::{
+        self,
+        decoration::{Decorated, Decoration},
+    },
 };
 
 /// Parses one line of posting, including the last newline.
@@ -83,7 +86,7 @@ where
 /// Parses the posting account name.
 fn posting_account<'i, Deco, Input, E>(
     input: &mut Input,
-) -> winnow::Result<Deco::Decorated<Cow<'i, str>>, E>
+) -> winnow::Result<Decorated<Cow<'i, str>, Deco>, E>
 where
     Deco: Decoration,
     Input: Stream<Slice = &'i str>
@@ -294,13 +297,17 @@ mod tests {
                     amount: syntax::expr::ValueExpr::Amount(syntax::expr::Amount {
                         value: PrettyDecimal::unformatted(dec!(100)),
                         commodity: "EUR".into()
-                    }),
-                    cost: Some(syntax::Exchange::Rate(syntax::expr::ValueExpr::Amount(
-                        syntax::expr::Amount {
-                            value: PrettyDecimal::unformatted(dec!(1.2)),
-                            commodity: "CHF".into(),
-                        }
-                    ))),
+                    })
+                    .into(),
+                    cost: Some(
+                        syntax::Exchange::Rate(syntax::expr::ValueExpr::Amount(
+                            syntax::expr::Amount {
+                                value: PrettyDecimal::unformatted(dec!(1.2)),
+                                commodity: "CHF".into(),
+                            }
+                        ))
+                        .into()
+                    ),
                     lot: syntax::Lot::default(),
                 }
             )
@@ -313,13 +320,17 @@ mod tests {
                     amount: syntax::expr::ValueExpr::Amount(syntax::expr::Amount {
                         value: PrettyDecimal::plain(dec!(1000)),
                         commodity: "EUR".into()
-                    }),
-                    cost: Some(syntax::Exchange::Total(syntax::expr::ValueExpr::Amount(
-                        syntax::expr::Amount {
-                            value: PrettyDecimal::comma3dot(dec!(1020)),
-                            commodity: "CHF".into(),
-                        }
-                    ))),
+                    })
+                    .into(),
+                    cost: Some(
+                        syntax::Exchange::Total(syntax::expr::ValueExpr::Amount(
+                            syntax::expr::Amount {
+                                value: PrettyDecimal::comma3dot(dec!(1020)),
+                                commodity: "CHF".into(),
+                            }
+                        ))
+                        .into()
+                    ),
                     lot: syntax::Lot::default()
                 }
             )
@@ -387,7 +398,8 @@ mod tests {
                         amount: syntax::expr::ValueExpr::Amount(syntax::expr::Amount {
                             value: PrettyDecimal::unformatted(dec!(100)),
                             commodity: "JPY".into()
-                        }),
+                        })
+                        .into(),
                         cost: None,
                         lot: Lot::default()
                     }),
@@ -401,7 +413,7 @@ mod tests {
     where
         E: ParserError<LocatingSlice<&'a str>>,
     {
-        super::posting_account::<plain::Ident, _, E>(input)
+        super::posting_account::<plain::Ident, _, E>(input).map(Decorated::into_undecorated)
     }
 
     #[test]
@@ -490,12 +502,15 @@ mod tests {
                             (
                                 "",
                                 syntax::plain::Lot {
-                                    price: Some(syntax::Exchange::Rate(
-                                        syntax::expr::ValueExpr::Amount(syntax::expr::Amount {
-                                            value: PrettyDecimal::unformatted(dec!(200)),
-                                            commodity: "JPY".into()
-                                        })
-                                    )),
+                                    price: Some(
+                                        syntax::Exchange::Rate(syntax::expr::ValueExpr::Amount(
+                                            syntax::expr::Amount {
+                                                value: PrettyDecimal::unformatted(dec!(200)),
+                                                commodity: "JPY".into()
+                                            }
+                                        ))
+                                        .into()
+                                    ),
                                     date: Some(date(2022, 9, 1)),
                                     note: Some("note foobar".into()),
                                 }

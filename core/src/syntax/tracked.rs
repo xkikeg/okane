@@ -1,24 +1,19 @@
 //! Provides [Tracking] decoration, which attaches [Tracked] span information
 //! into syntax types so that report can raise error with the right position.
 
-use std::fmt::Debug;
 use std::ops::Range;
 
-use super::decoration::{AsUndecorated, Decoration};
+use super::decoration::{Decorated, Decoration};
 
 /// Tracking provides [Tracked] decoration for syntax types.
 pub struct Tracking;
 
 impl Decoration for Tracking {
-    type Decorated<T>
-        = Tracked<T>
-    where
-        T: AsUndecorated<T> + Debug + PartialEq + Eq;
+    type Span = TrackedSpan;
 
-    fn decorate_parser<PIn, I, O, E>(parser: PIn) -> impl winnow::Parser<I, Self::Decorated<O>, E>
+    fn decorate_parser<PIn, I, O, E>(parser: PIn) -> impl winnow::Parser<I, Decorated<O, Self>, E>
     where
         I: winnow::stream::Stream + winnow::stream::Location,
-        O: AsUndecorated<O> + Debug + PartialEq + Eq,
         PIn: winnow::Parser<I, O, E>,
     {
         use winnow::Parser;
@@ -56,27 +51,5 @@ impl TrackedSpan {
     }
 }
 
-/// Tracked provides the struct with maybe position tracking.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Tracked<T> {
-    value: T,
-    span: TrackedSpan,
-}
-
-impl<T> AsUndecorated<T> for Tracked<T> {
-    fn as_undecorated(&self) -> &T {
-        &self.value
-    }
-}
-
-impl<T> Tracked<T> {
-    /// Returns span for the tracked position.
-    pub fn span(&self) -> TrackedSpan {
-        self.span.clone()
-    }
-
-    /// Wraps another value with the same span.
-    pub fn new(value: T, span: TrackedSpan) -> Self {
-        Self { value, span }
-    }
-}
+/// Tracked provides the struct with position tracking.
+pub type Tracked<T> = Decorated<T, Tracking>;

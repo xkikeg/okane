@@ -1,27 +1,21 @@
 //! Defines simplest [Decoration] [Ident], which does decorate nothing.
 //! Also provides type aliases with [Ident].
 
-use std::fmt::Debug;
-
-use super::decoration::{AsUndecorated, Decoration};
+use super::decoration::{Decorated, Decoration};
 
 /// Ident is a [Decoration] that attaches no extra information.
 /// Good to use if you just want a syntax type.
 pub struct Ident;
 
 impl Decoration for Ident {
-    type Decorated<T>
-        = T
-    where
-        T: AsUndecorated<T> + Debug + PartialEq + Eq;
+    type Span = ();
 
-    fn decorate_parser<PIn, I, O, E>(parser: PIn) -> impl winnow::Parser<I, Self::Decorated<O>, E>
+    fn decorate_parser<PIn, I, O, E>(parser: PIn) -> impl winnow::Parser<I, Decorated<O, Self>, E>
     where
         I: winnow::stream::Stream + winnow::stream::Location,
-        O: AsUndecorated<O> + Debug + PartialEq + Eq,
         PIn: winnow::Parser<I, O, E>,
     {
-        parser
+        parser.map(Decorated::from)
     }
 }
 
