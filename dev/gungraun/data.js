@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797416449973,
+  "lastUpdate": 1797438277906,
   "repoUrl": "https://github.com/xkikeg/okane",
   "entries": {
     "Gungraun Benchmark": [
@@ -2575,6 +2575,95 @@ window.BENCHMARK_DATA = {
           {
             "name": "query_register::register/sort_date_cold",
             "value": 13677000,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_warm",
+            "value": 5138837,
+            "unit": "instructions"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "committer": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "distinct": true,
+          "id": "c8ef909e06c7482916eccd847250aea906c830a6",
+          "message": "core: make syntax types covariant over their lifetime\n\nSyntax types were invariant over 'i, as their decorated fields went\nthrough the Decoration::Decorated<T> GAT: rustc treats any lifetime\nbehind an associated type as invariant, even with a concrete\ndecoration. So a LedgerEntry<'static> couldn't be used where a\nLedgerEntry<'i> is expected, e.g. to compare it with a borrowed entry.\n\n- Replace the GAT with a concrete Decorated<T, Deco> wrapper holding\n  the value and a Decoration::Span. Span doesn't mention 'i, so the\n  types are covariant over 'i, and invariant only over the\n  lifetime-free Deco marker.\n- plain::Ident has Span = (), so plain values cost nothing extra.\n  tracked::Tracking has Span = TrackedSpan, and Tracked<T> is now an\n  alias of Decorated<T, Tracking>, keeping span() and new().\n- Plain values are wrapped with From (.into()) and read with\n  as_undecorated(), like tracked ones already were.\n- The AsUndecorated trait existed only so that generic code could read\n  either a bare T or a Tracked<T>. With one wrapper type left, it is\n  replaced by a Decorated::as_undecorated() method.\n- syntax::assert_covariant fails to compile if LedgerEntry stops being\n  covariant over 'i.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T17:23:00+01:00",
+          "tree_id": "b290eb388de3bfe6a8671d4479d784ce78bafd92",
+          "url": "https://github.com/xkikeg/okane/commit/c8ef909e06c7482916eccd847250aea906c830a6"
+        },
+        "date": 1797438276309,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "load_process::load_on_memory/small",
+            "value": 108472569,
+            "unit": "instructions"
+          },
+          {
+            "name": "load_process::process/small",
+            "value": 159235506,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical",
+            "value": 38251492,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical_pricedb",
+            "value": 36327844,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_up_to_date",
+            "value": 49261,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/date_range_middle20",
+            "value": 11282546,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/account_filter",
+            "value": 716009,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical",
+            "value": 29300541,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical_pricedb",
+            "value": 31555732,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/date_range_middle20",
+            "value": 1412174,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/default",
+            "value": 5138760,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_cold",
+            "value": 13676910,
             "unit": "instructions"
           },
           {
