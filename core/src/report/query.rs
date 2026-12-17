@@ -18,7 +18,7 @@ use super::{
     commodity::OwnedCommodity,
     context::ReportContext,
     eval::{Amount, EvalError, Evaluable},
-    filter::{CommodityNames, FilterError, PostingFilter, TxnScope},
+    filter::{FilterError, PostingFilter, QueryScope, TxnScope},
     price_db::{self, ConversionError, PriceRepository},
     transaction::{Posting, Transaction},
 };
@@ -307,7 +307,7 @@ impl<'ctx> Ledger<'ctx> {
             account_filter,
             filter: query.filter.map(|filter| FilterState {
                 filter,
-                commodities: CommodityNames::new(&ctx.commodities),
+                query: QueryScope::new(ctx),
                 scope: None,
             }),
             date_range: query.date_range,
@@ -554,7 +554,7 @@ impl<'a, 'ctx> RegisterEntries<'a, 'ctx> {
                 }
                 let txn = self.current_txn.expect("set with current");
                 let index = txn.postings.len() - self.current.len() - 1;
-                if filter.matches(txn, index)? {
+                if filter.matches(self.ctx, self.price_repos, txn, index)? {
                     return Ok(Some(posting));
                 }
                 continue;
@@ -576,18 +576,24 @@ impl<'a, 'ctx> RegisterEntries<'a, 'ctx> {
 /// the last transaction it saw.
 struct FilterState<'a> {
     filter: &'a PostingFilter,
-    commodities: CommodityNames<'a>,
+    query: QueryScope<'a>,
     scope: Option<TxnScope<'a>>,
 }
 
 impl<'a> FilterState<'a> {
     /// Returns whether the posting at `index` of `txn` matches.
-    fn matches(&mut self, txn: &'a Transaction<'a>, index: usize) -> Result<bool, FilterError> {
+    fn matches<'ctx>(
+        &mut self,
+        ctx: &ReportContext<'ctx>,
+        price_repos: &mut PriceRepository<'ctx>,
+        txn: &'a Transaction<'a>,
+        index: usize,
+    ) -> Result<bool, FilterError> {
         let scope = match &mut self.scope {
             Some(scope) if scope.is_of(txn) => scope,
-            scope => scope.insert(TxnScope::new(&self.commodities, txn)),
+            scope => scope.insert(TxnScope::new(&self.query, txn)),
         };
-        self.filter.matches(scope, index)
+        self.filter.matches(ctx, price_repos, scope, index)
     }
 }
 
@@ -691,13 +697,15 @@ fn compute_filtered_balance<'a, 'ctx>(
     filter: &PostingFilter,
 ) -> Result<Balance<'ctx>, QueryError> {
     let mut bal = Balance::default();
-    let commodities = CommodityNames::new(&ctx.commodities);
+    let query = QueryScope::new(ctx);
     for txn in txns {
         let mut scope = None;
         for (i, posting) in txn.postings.iter().enumerate() {
             if !account.is_match(&posting.account)
                 || !filter.matches(
-                    scope.get_or_insert_with(|| TxnScope::new(&commodities, txn)),
+                    ctx,
+                    price_repos,
+                    scope.get_or_insert_with(|| TxnScope::new(&query, txn)),
                     i,
                 )?
             {
