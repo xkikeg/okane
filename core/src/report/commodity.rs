@@ -180,6 +180,19 @@ impl<'arena> CommodityStore<'arena> {
         self.formatting.set(commodity, format);
     }
 
+    /// Returns the names of all the commodities, indexed by [`CommodityTag::as_index`].
+    pub(super) fn names(&self) -> Vec<&'arena str> {
+        self.intern
+            .iter()
+            .map(|tag| {
+                self.intern
+                    .get(tag)
+                    .expect("listed tag must exist")
+                    .as_str()
+            })
+            .collect()
+    }
+
     /// Returns if the commodity store is empty.
     #[inline]
     pub fn is_empty(&self) -> bool {

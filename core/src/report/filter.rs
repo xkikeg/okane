@@ -11,12 +11,13 @@
 //! | `payee` | `string` | Payee of the posting (`; Payee:` override, or the transaction payee). |
 //! | `state` | `string` | `"cleared"`, `"pending"` or `"uncleared"`. Falls back to the transaction state. |
 //! | `account` | `string` | Account of the posting. |
+//! | `amount` | `okane.Amount` | Amount of the posting, as written (not converted). |
 //! | `tags` | `map<string, string>` | Tags of the transaction, overlaid by the posting's own tags. |
 //! | `transaction`, `t` | `okane.Transaction` | The enclosing transaction: `date`, `payee`, `state`, `tags` and `postings`. |
 //!
 //! Each element of `transaction.postings` is an `okane.Posting`, with
-//! `account`, `payee`, `state` and `tags`, the last overlaid the same way as
-//! the top-level `tags`. `transaction.tags` has the transaction's tags only,
+//! `account`, `payee`, `state`, `amount` and `tags`, the last overlaid the
+//! same way as the top-level `tags`. `transaction.tags` has the transaction's tags only,
 //! including `apply tag`.
 //!
 //! A tag without value, such as `:trip:`, maps to `""`, so `"trip" in tags`
@@ -28,6 +29,20 @@
 //! `split()`, ...) is available.
 //!
 //! The `date("2024-01-31")` function builds a value comparable to `date`.
+//!
+//! `amount("100 JPY")` builds an amount. Amounts support `==`, `!=`, unary
+//! `-`, and `<`, `<=`, `>`, `>=` as a partial order: comparing amounts whose
+//! order depends on exchange rates, such as `100 JPY` and `1 USD`, is an
+//! error. `amount("0")` has no commodity, so it compares with any amount.
+//! Methods: `isZero()`, `abs()` and `commodities()` (sorted `list<string>`).
+//!
+//! `partial(amount)` lifts that error: when either side of a comparison is
+//! wrapped, such as `partial(amount) < amount("100 JPY")`, a pair that can't
+//! be ordered makes the comparison *unknown*. As with `NULL` in SQL,
+//! `unknown || true` is `true`, `unknown && false` is `false`, and the
+//! posting is rejected if the whole expression is unknown. `partial()` should
+//! wrap the final amount, as in `partial(-amount)`: a partial amount only
+//! compares.
 //! Note that CEL's `getMonth()` counts from 0 (January) and `getDate()`
 //! from 1, so `date.getMonth() == 0` is January.
 //!
@@ -39,7 +54,10 @@
 //! `postings` list is built at most once per transaction, on first access.
 //! `tags` is a view on the [`TagSet`] in the arena too.
 
+mod amount;
+
 use std::{
+    cmp::Ordering,
     fmt,
     sync::{Arc, LazyLock, OnceLock},
 };
@@ -58,6 +76,9 @@ use chrono::{DateTime, FixedOffset};
 use jiff::civil::Date;
 
 use crate::syntax::ClearState;
+
+use amount::AmountVal;
+pub(super) use amount::CommodityNames;
 
 use super::{
     tag_set::TagSet,
@@ -124,8 +145,23 @@ impl PostingFilter {
         let root: &Context<'_, '_> = &self.root;
         let mut ctx = root.new_inner_scope();
         ctx.set_variable_resolver(&scope);
-        let result = Value::resolve_val(self.program.expression(), &ctx)
-            .map_err(|e| FilterError::Eval(e.to_string()))?;
+        let eval = || Value::resolve_val(self.program.expression(), &ctx);
+        let result = match eval() {
+            Ok(result) => result,
+            Err(e) if amount::is_unknown_comparison(&e) => {
+                // CEL drops the left error when both sides of `||` or `&&`
+                // fail, so a real error may hide behind the unknown. Resolve
+                // the unknowns both ways to surface it.
+                for ordering in [Ordering::Less, Ordering::Greater] {
+                    if let Err(e) = amount::with_unknown_as(ordering, eval) {
+                        return Err(FilterError::Eval(e.to_string()));
+                    }
+                }
+                // An unknown result rejects the posting, like NULL in SQL WHERE.
+                return Ok(false);
+            }
+            Err(e) => return Err(FilterError::Eval(e.to_string())),
+        };
         match result.downcast_ref::<CelBool>() {
             Some(b) => Ok(*b.inner()),
             None => Err(FilterError::NotBool(result.get_type().name().to_string())),
@@ -139,6 +175,7 @@ static ENV: LazyLock<Arc<Env>> = LazyLock::new(|| {
     let mut env = Env::stdlib();
     env.add_extension(extensions::strings)
         .expect("strings extension must not conflict with the standard library");
+    amount::register(&mut env);
     Arc::new(env)
 });
 
@@ -148,14 +185,16 @@ static ENV: LazyLock<Arc<Env>> = LazyLock::new(|| {
 /// is only built when an expression looks it up.
 #[derive(Debug)]
 pub(super) struct TxnScope<'a> {
+    commodities: CommodityNames<'a>,
     txn: &'a Transaction<'a>,
     date: CelTimestamp,
     postings: OnceLock<CelList<'a>>,
 }
 
 impl<'a> TxnScope<'a> {
-    pub(super) fn new(txn: &'a Transaction<'a>) -> Self {
+    pub(super) fn new(commodities: &CommodityNames<'a>, txn: &'a Transaction<'a>) -> Self {
         Self {
+            commodities: commodities.clone(),
             txn,
             date: CelTimestamp::from(midnight_utc(txn.date)),
             postings: OnceLock::new(),
@@ -173,7 +212,9 @@ impl<'a> TxnScope<'a> {
                 .txn
                 .postings
                 .iter()
-                .map(|posting| Box::new(PostingVal(posting)) as Box<dyn Val + 'a>)
+                .map(|posting| {
+                    Box::new(PostingVal(self.commodities.clone(), posting)) as Box<dyn Val + 'a>
+                })
                 .collect();
             CelList::from(list)
         })
@@ -192,15 +233,20 @@ impl VariableResolver for PostingScope<'_, '_> {
         Some(match variable {
             "date" => CowVal::Borrowed(&self.txn.date),
             "transaction" | "t" => CowVal::Borrowed(self.txn),
-            _ => posting_field(posting, variable)?,
+            _ => posting_field(&self.txn.commodities, posting, variable)?,
         })
     }
 }
 
 /// Looks up the field of a posting shared by `p.<field>` and the top-level
 /// variables.
-fn posting_field<'b, 'v>(posting: &'v Posting<'v>, field: &str) -> Option<CowVal<'b, 'v>> {
+fn posting_field<'b, 'v>(
+    commodities: &CommodityNames<'v>,
+    posting: &'v Posting<'v>,
+    field: &str,
+) -> Option<CowVal<'b, 'v>> {
     Some(match field {
+        "amount" => CowVal::owned(AmountVal::new(commodities, &posting.amount)),
         "account" => CowVal::owned(CelString::from(posting.account.as_str())),
         "payee" => CowVal::owned(CelString::from(posting.payee())),
         "state" => CowVal::owned(state_value(posting.clear_state())),
@@ -266,6 +312,7 @@ impl Val for TxnScope<'_> {
         Self: 'v,
     {
         Box::new(TxnScope {
+            commodities: self.commodities.clone(),
             txn: self.txn,
             date: self.date.clone(),
             postings: self.postings.clone(),
@@ -274,8 +321,8 @@ impl Val for TxnScope<'_> {
 }
 
 /// CEL view on a [`Posting`]: an element of `transaction.postings`.
-#[derive(Debug, Clone, Copy)]
-struct PostingVal<'a>(&'a Posting<'a>);
+#[derive(Debug, Clone)]
+struct PostingVal<'a>(CommodityNames<'a>, &'a Posting<'a>);
 
 impl Indexer for PostingVal<'_> {
     fn get<'b, 'v>(&'b self, field: &dyn Val) -> Result<CowVal<'b, 'v>, ExecutionError>
@@ -283,7 +330,7 @@ impl Indexer for PostingVal<'_> {
         Self: 'v,
     {
         let name = field_name(field)?;
-        posting_field(self.0, name).ok_or_else(|| ExecutionError::no_such_key(name))
+        posting_field(&self.0, self.1, name).ok_or_else(|| ExecutionError::no_such_key(name))
     }
 
     fn steal<'v>(self: Box<Self>, field: &dyn Val) -> Result<Box<dyn Val + 'v>, ExecutionError>
@@ -314,7 +361,7 @@ impl Val for PostingVal<'_> {
     where
         Self: 'v,
     {
-        Box::new(*self)
+        Box::new(self.clone())
     }
 }
 
@@ -500,9 +547,10 @@ mod tests {
         let mut ctx = ReportContext::new(&arena);
         let ledger = process(&mut ctx, loader, &ProcessOptions::default()).unwrap();
         let filter = PostingFilter::new(expr)?;
+        let commodities = CommodityNames::new(&ctx.commodities);
         let mut got = Vec::new();
         for txn in ledger.transactions() {
-            let scope = TxnScope::new(txn);
+            let scope = TxnScope::new(&commodities, txn);
             for (i, posting) in txn.postings.iter().enumerate() {
                 if filter.matches(&scope, i)? {
                     got.push((
@@ -724,6 +772,201 @@ mod tests {
             vec![pair("Home", "Assets:Bank")]
         );
         assert_matches!(eval_all(TAGGED, "1 in tags"), Err(FilterError::Eval(_)));
+    }
+
+    const MULTI: &str = indoc! {"
+        2024/05/01 Exchange
+            Assets:JPY              10,000 JPY
+            Assets:USD                 -70 USD
+
+        2024/05/02 Coffee
+            Expenses:Food              500 JPY
+            Assets:JPY
+
+        2024/05/03 Book
+            Expenses:Book               20 USD
+            Assets:USD
+    "};
+
+    #[test]
+    fn filter_by_amount_same_commodity() {
+        assert_eq!(
+            eval_all(
+                MULTI,
+                r#""JPY" in amount.commodities() && amount >= amount("1,000 JPY")"#
+            )
+            .unwrap(),
+            vec![pair("Exchange", "Assets:JPY")]
+        );
+        assert_eq!(
+            // Equality never fails, even between different commodities.
+            eval_all(MULTI, r#"amount == amount("-500 JPY")"#).unwrap(),
+            vec![pair("Coffee", "Assets:JPY")]
+        );
+    }
+
+    #[test]
+    fn filter_by_amount_against_zero() {
+        // Zero has no commodity, so it is comparable with every amount.
+        assert_eq!(
+            eval_all(
+                MULTI,
+                r#"account.startsWith("Assets:") && amount < amount("0")"#
+            )
+            .unwrap(),
+            vec![
+                pair("Exchange", "Assets:USD"),
+                pair("Coffee", "Assets:JPY"),
+                pair("Book", "Assets:USD"),
+            ]
+        );
+    }
+
+    #[test]
+    fn filter_by_amount_abs_and_negate() {
+        assert_eq!(
+            eval_all(MULTI, r#"-amount == amount("70 USD")"#).unwrap(),
+            vec![pair("Exchange", "Assets:USD")]
+        );
+        assert_eq!(
+            eval_all(
+                MULTI,
+                r#""USD" in amount.commodities() && amount.abs() >= amount("50 USD")"#
+            )
+            .unwrap(),
+            vec![pair("Exchange", "Assets:USD")]
+        );
+    }
+
+    #[test]
+    fn filter_by_other_posting_amount() {
+        assert_eq!(
+            eval_all(
+                MULTI,
+                r#"account == "Assets:USD" && t.postings.exists(p, p.account.startsWith("Expenses:") && p.amount > amount("10 USD"))"#
+            )
+            .unwrap(),
+            vec![pair("Book", "Assets:USD")]
+        );
+    }
+
+    #[test]
+    fn amount_different_commodities_not_comparable() {
+        let err = eval_all(MULTI, r#"amount > amount("1 USD")"#).unwrap_err();
+        assert_matches!(err, FilterError::Eval(msg) if msg.contains("without exchange rates"));
+    }
+
+    #[test]
+    fn partial_amount_rejects_unordered() {
+        // The USD postings are unordered against JPY, and so rejected,
+        // whichever side is partial and whichever way it's compared.
+        for expr in [
+            r#"partial(amount) < amount("1,000 JPY")"#,
+            r#"amount < partial(amount("1,000 JPY"))"#,
+            r#"partial(amount("1,000 JPY")) > partial(amount)"#,
+        ] {
+            assert_eq!(
+                eval_all(MULTI, expr).unwrap(),
+                vec![
+                    pair("Exchange", "Assets:USD"),
+                    pair("Coffee", "Expenses:Food"),
+                    pair("Coffee", "Assets:JPY"),
+                    pair("Book", "Assets:USD"),
+                ],
+                "{expr}"
+            );
+        }
+        assert_eq!(
+            eval_all(MULTI, r#"partial(amount) >= amount("1,000 JPY")"#).unwrap(),
+            vec![pair("Exchange", "Assets:JPY")]
+        );
+    }
+
+    #[test]
+    fn partial_amount_unknown_follows_three_valued_logic() {
+        // Negating unknown is still unknown.
+        assert_eq!(
+            eval_all(MULTI, r#"!(partial(amount) >= amount("1,000 JPY"))"#).unwrap(),
+            vec![
+                pair("Exchange", "Assets:USD"),
+                pair("Coffee", "Expenses:Food"),
+                pair("Coffee", "Assets:JPY"),
+                pair("Book", "Assets:USD"),
+            ]
+        );
+        // The other operand decides when it can.
+        assert_eq!(
+            eval_all(
+                MULTI,
+                r#"partial(amount) >= amount("1,000 JPY") || account == "Expenses:Book""#
+            )
+            .unwrap(),
+            vec![
+                pair("Exchange", "Assets:JPY"),
+                pair("Book", "Expenses:Book")
+            ]
+        );
+        assert_eq!(
+            eval_all(
+                MULTI,
+                r#"account == "Expenses:Book" || partial(amount) >= amount("1,000 JPY")"#
+            )
+            .unwrap(),
+            vec![
+                pair("Exchange", "Assets:JPY"),
+                pair("Book", "Expenses:Book")
+            ]
+        );
+    }
+
+    #[test]
+    fn partial_amount_equals_amount() {
+        assert_eq!(
+            eval_all(MULTI, r#"partial(amount) == amount("20 USD")"#).unwrap(),
+            vec![pair("Book", "Expenses:Book")]
+        );
+    }
+
+    #[test]
+    fn amount_invalid_literal() {
+        assert_matches!(
+            eval_all(MULTI, r#"amount > amount("100")"#),
+            Err(FilterError::Eval(_))
+        );
+    }
+
+    #[test]
+    fn partial_amount_unknown_does_not_hide_error() {
+        // Every amount is unordered against EUR. CEL keeps only the right
+        // error of `||` and `&&`, which is the unknown here, yet the
+        // undeclared variable on the left must still be reported.
+        for expr in [
+            r#"no_such_var || partial(amount.abs()) > amount("1 EUR")"#,
+            r#"no_such_var && partial(amount.abs()) > amount("1 EUR")"#,
+            r#"t.postings.exists(p, p.no_such_field == "" || partial(p.amount.abs()) > amount("1 EUR"))"#,
+        ] {
+            assert_matches!(
+                eval_all(MULTI, expr),
+                Err(FilterError::Eval(msg)) if msg.contains("no_such_"),
+                "{expr}"
+            );
+        }
+        assert_eq!(
+            eval_all(MULTI, r#"partial(amount.abs()) > amount("1 EUR")"#).unwrap(),
+            vec![]
+        );
+    }
+
+    #[test]
+    fn amount_is_not_bool() {
+        assert_eq!(
+            eval_all(MULTI, "amount"),
+            Err(FilterError::NotBool("okane.Amount".to_string()))
+        );
+        assert_eq!(
+            eval_all(MULTI, "partial(amount)"),
+            Err(FilterError::NotBool("okane.PartialAmount".to_string()))
+        );
     }
 
     #[test]
