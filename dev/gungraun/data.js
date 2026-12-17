@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797493568940,
+  "lastUpdate": 1797493823461,
   "repoUrl": "https://github.com/xkikeg/okane",
   "entries": {
     "Gungraun Benchmark": [
@@ -2931,6 +2931,95 @@ window.BENCHMARK_DATA = {
           {
             "name": "query_register::register/sort_date_cold",
             "value": 13676557,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_warm",
+            "value": 5138837,
+            "unit": "instructions"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "distinct": true,
+          "id": "7229a58f20c83a1c7873b9ae9bcb0c1cfc9ed719",
+          "message": "build(deps): bump serde from 1.0.229 to 1.0.230\n\nBumps [serde](https://github.com/serde-rs/serde) from 1.0.229 to 1.0.230.\n- [Release notes](https://github.com/serde-rs/serde/releases)\n- [Commits](https://github.com/serde-rs/serde/compare/v1.0.229...v1.0.230)\n\n---\nupdated-dependencies:\n- dependency-name: serde\n  dependency-version: 1.0.230\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>",
+          "timestamp": "2026-12-17T08:48:25+01:00",
+          "tree_id": "7e068e6aa0151200f655395780ad1b8dc625d10b",
+          "url": "https://github.com/xkikeg/okane/commit/7229a58f20c83a1c7873b9ae9bcb0c1cfc9ed719"
+        },
+        "date": 1797493821897,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "load_process::load_on_memory/small",
+            "value": 108476081,
+            "unit": "instructions"
+          },
+          {
+            "name": "load_process::process/small",
+            "value": 159197301,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical",
+            "value": 38258397,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical_pricedb",
+            "value": 36308956,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_up_to_date",
+            "value": 49588,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/date_range_middle20",
+            "value": 11281579,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/account_filter",
+            "value": 716009,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical",
+            "value": 29301839,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical_pricedb",
+            "value": 31558938,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/date_range_middle20",
+            "value": 1412174,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/default",
+            "value": 5138760,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_cold",
+            "value": 13676951,
             "unit": "instructions"
           },
           {
