@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797493915764,
+  "lastUpdate": 1797510110340,
   "repoUrl": "https://github.com/xkikeg/okane",
   "entries": {
     "Gungraun Benchmark": [
@@ -3109,6 +3109,95 @@ window.BENCHMARK_DATA = {
           {
             "name": "query_register::register/sort_date_cold",
             "value": 13676751,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_warm",
+            "value": 5138837,
+            "unit": "instructions"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "committer": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "distinct": true,
+          "id": "b8f305154203f2f4daf070ef9e70e30b439776b8",
+          "message": "core: drop bounded-static dependency\n\nbounded-static was only used by a single test helper in load.rs, which\nconverted loaded entries into LedgerEntry<'static> so they could be\ncollected and compared. All the to_static() methods on the generic AST\ntypes were #[cfg(test)] already.\n\nRewrite the helper to compare inside the loader callback instead.\nLedgerEntry<'i, Deco> is invariant over 'i because of the Decoration GAT\nprojection, so a LedgerEntry<'static> can't be compared with the\ncallback's entry directly. Make the expected-entry parser generic over\nthe input lifetime and re-parse it inside the callback so both sides\nshare the same lifetime and the regular PartialEq works.\n\nThis removes the ToBoundedStatic impls from the public syntax types of\nokane-core, and drops the bounded-static feature from pretty_decimal.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T13:20:19+01:00",
+          "tree_id": "59c3ff16b4338543dd751a6de78f2cb7b3268eb8",
+          "url": "https://github.com/xkikeg/okane/commit/b8f305154203f2f4daf070ef9e70e30b439776b8"
+        },
+        "date": 1797510109088,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "load_process::load_on_memory/small",
+            "value": 108476285,
+            "unit": "instructions"
+          },
+          {
+            "name": "load_process::process/small",
+            "value": 159223198,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical",
+            "value": 38253723,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical_pricedb",
+            "value": 36306999,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_up_to_date",
+            "value": 49095,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/date_range_middle20",
+            "value": 11281055,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/account_filter",
+            "value": 716009,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical",
+            "value": 29291378,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical_pricedb",
+            "value": 31561102,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/date_range_middle20",
+            "value": 1412174,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/default",
+            "value": 5138760,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_cold",
+            "value": 13676862,
             "unit": "instructions"
           },
           {
