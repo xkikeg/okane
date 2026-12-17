@@ -21,6 +21,7 @@ pub(super) fn template<'ctx>() -> RegisterQueryTemplate<'ctx> {
     RegisterQueryTemplate {
         conversion: None,
         date_range: DateRange::default(),
+        filter: None,
     }
 }
 
@@ -34,6 +35,7 @@ pub(super) fn options() -> QueryOptions {
         today: date(2024, 6, 1),
         start: None,
         end: None,
+        filter: None,
     }
 }
 

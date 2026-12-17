@@ -10,12 +10,13 @@
 //! the UI state.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use jiff::civil::Date;
 use okane_core::report::query::{
     AccountFilter, BalanceQuery, Conversion, ConversionStrategy, DateRange, QueryError,
 };
-use okane_core::report::{OwnedCommodity, ProcessOptions, ReportContext};
+use okane_core::report::{OwnedCommodity, PostingFilter, ProcessOptions, ReportContext};
 
 use super::register::RegisterQueryTemplate;
 
@@ -43,7 +44,34 @@ pub struct QueryOptions {
     pub start: Option<Date>,
     /// End of the date range (exclusive), as `--end`.
     pub end: Option<Date>,
+    /// Postings to report, as `--filter`. Not editable in the form.
+    pub filter: Option<QueryFilter>,
 }
+
+/// A compiled `--filter`, shared by every query of the session.
+///
+/// Two are equal only if they are the same one: the session never compiles
+/// another.
+#[derive(Debug, Clone)]
+pub struct QueryFilter(Rc<PostingFilter>);
+
+impl QueryFilter {
+    pub fn new(filter: PostingFilter) -> Self {
+        Self(Rc::new(filter))
+    }
+
+    pub fn get(&self) -> &PostingFilter {
+        &self.0
+    }
+}
+
+impl PartialEq for QueryFilter {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for QueryFilter {}
 
 impl QueryOptions {
     pub fn to_process_options(&self) -> ProcessOptions {
@@ -93,6 +121,7 @@ impl QueryOptions {
             template: RegisterQueryTemplate {
                 conversion,
                 date_range: self.date_range(),
+                filter: self.filter.clone(),
             },
         })
     }
@@ -126,6 +155,9 @@ impl QueryOptions {
                 format_date(self.start),
                 format_date(self.end)
             ));
+        }
+        if let Some(filter) = &self.filter {
+            parts.push(format!("--filter {}", filter.get().source()));
         }
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
@@ -167,6 +199,7 @@ impl<'ctx> QueryState<'ctx> {
             template: RegisterQueryTemplate {
                 conversion: None,
                 date_range: options.date_range(),
+                filter: options.filter.clone(),
             },
         }
     }
@@ -174,11 +207,12 @@ impl<'ctx> QueryState<'ctx> {
     /// The balance query for the whole ledger under these options. The account
     /// filter is always [`AccountFilter::All`]: the balance screen shows every
     /// account and narrows by folding and searching rather than by re-querying.
-    pub(super) fn balance_query(&self) -> BalanceQuery<'ctx> {
+    pub(super) fn balance_query(&self) -> BalanceQuery<'_, 'ctx> {
         BalanceQuery {
             account: AccountFilter::All,
             conversion: self.template.conversion,
             date_range: self.template.date_range,
+            filter: self.template.filter(),
         }
     }
 }
@@ -227,6 +261,35 @@ mod tests {
                 strategy: ConversionStrategy::Historical,
                 ..
             })
+        );
+    }
+
+    /// `--filter` narrows the balance and the register, and shows in the
+    /// status bar.
+    #[test]
+    fn resolve_carries_the_filter() {
+        let arena = Bump::new();
+        let (ctx, mut ledger) = process(&arena, LEDGER);
+        let mut opts = options();
+        opts.filter = Some(QueryFilter::new(
+            PostingFilter::new(r#"account == "Equity""#).unwrap(),
+        ));
+        let state = opts.resolve(&ctx).unwrap();
+        let balance = ledger.balance(&ctx, &state.balance_query()).unwrap();
+        let balance = balance.into_owned().into_vec();
+        let accounts: Vec<_> = balance.iter().map(|(a, _)| a.as_str()).collect();
+        assert_eq!(accounts, ["Equity"]);
+        let rows = super::super::fulfill::load_register(
+            &mut ledger,
+            &ctx,
+            &state.template,
+            super::super::register::RegisterScope::All,
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            opts.summary().as_deref(),
+            Some(r#"--filter account == "Equity""#)
         );
     }
 
