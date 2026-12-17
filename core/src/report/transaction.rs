@@ -5,6 +5,7 @@ use crate::syntax::ClearState;
 use super::{
     account::Account,
     eval::{Amount, SingleAmount},
+    tag_set::TagSet,
 };
 
 /// Evaluated transaction, already processed to have right balance.
@@ -13,7 +14,7 @@ use super::{
 #[non_exhaustive]
 pub struct Transaction<'ctx> {
     pub date: Date,
-    /// Payee and clear state of the transaction itself.
+    /// Payee, clear state and tags of the transaction itself.
     pub(crate) details: &'ctx Details<'ctx>,
     // Posting in the transaction.
     // Note this MUST be a Box instead of &[Posting],
@@ -29,8 +30,8 @@ pub struct Posting<'ctx> {
     /// Account of the posting.
     pub account: Account<'ctx>,
 
-    /// Payee and clear state of the posting. Shared with the enclosing
-    /// transaction unless the posting overrides either.
+    /// Payee, clear state and tags of the posting. Shared with the enclosing
+    /// transaction unless the posting overrides any of them.
     pub(crate) details: &'ctx Details<'ctx>,
 
     /// Amount of the posting described in the Ledger.
@@ -44,7 +45,6 @@ pub struct Posting<'ctx> {
     pub converted_amount: Option<SingleAmount<'ctx>>,
 }
 
-
 /// Descriptive fields of a [`Transaction`] or a [`Posting`], which the
 /// reports show and filter on but the balance doesn't need.
 ///
@@ -55,6 +55,7 @@ pub struct Posting<'ctx> {
 pub(crate) struct Details<'ctx> {
     pub payee: &'ctx str,
     pub clear_state: ClearState,
+    pub tags: TagSet<'ctx>,
 }
 
 impl<'ctx> Transaction<'ctx> {
@@ -66,6 +67,12 @@ impl<'ctx> Transaction<'ctx> {
     /// Clear state of the transaction itself.
     pub fn clear_state(&self) -> ClearState {
         self.details.clear_state
+    }
+
+    /// Tags of the transaction: those of the enclosing `apply tag`s, overlaid
+    /// by the ones written on the transaction.
+    pub fn tags(&self) -> TagSet<'ctx> {
+        self.details.tags
     }
 }
 
@@ -80,5 +87,11 @@ impl<'ctx> Posting<'ctx> {
     /// state of the enclosing transaction.
     pub fn clear_state(&self) -> ClearState {
         self.details.clear_state
+    }
+
+    /// Tags of the posting: those of the enclosing transaction, overlaid by
+    /// the ones written on the posting.
+    pub fn tags(&self) -> TagSet<'ctx> {
+        self.details.tags
     }
 }

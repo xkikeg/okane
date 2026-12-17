@@ -21,6 +21,7 @@ use super::{
     context::ReportContext,
     eval::{Amount, Evaluable, OwnedEvalError, PostingAmount, SingleAmount},
     price_db::{PriceEvent, PriceRepositoryBuilder, PriceSource},
+    tag_set::{TagEntry, TagSet},
     transaction::{Details, Posting, Transaction},
 };
 
@@ -60,6 +61,15 @@ pub enum BookKeepError {
         posting_amount: TrackedSpan,
         exchange: TrackedSpan,
     },
+    #[error("duplicated tag: {key}")]
+    DuplicateTag {
+        key: String,
+        /// Account of the posting with the duplicated tag, or `None` if it's
+        /// on the transaction.
+        posting: Option<TrackedSpan>,
+    },
+    #[error("end apply tag without matching apply tag")]
+    UnmatchedEndApplyTag,
 }
 
 impl BookKeepError {
@@ -136,6 +146,22 @@ impl BookKeepError {
                     .span(parsed_span.resolve(exchange))
                     .label("exchange cannot have the same commodity with posting"),
             ],
+            BookKeepError::DuplicateTag { key, posting } => vec![
+                AnnotationKind::Primary
+                    .span(match posting {
+                        Some(posting) => parsed_span.resolve(posting),
+                        None => 0..text.len(),
+                    })
+                    .label(
+                        bumpalo::format!(in &bump, "tag {} appears more than once", key)
+                            .into_bump_str(),
+                    ),
+            ],
+            BookKeepError::UnmatchedEndApplyTag => vec![
+                AnnotationKind::Primary
+                    .span(0..text.len())
+                    .label("no apply tag to end"),
+            ],
             _ => {
                 // TODO: Add more detailed error into this.
                 // Also, put these logic into BookKeepError.
@@ -155,6 +181,8 @@ pub fn add_transaction<'ctx>(
     ctx: &mut ReportContext<'ctx>,
     price_repos: &mut PriceRepositoryBuilder<'ctx>,
     bal: &mut Balance<'ctx>,
+    applied_tags: TagSet<'ctx>,
+    scratch: &mut Vec<TagEntry<'ctx>>,
     txn: &syntax::tracked::Transaction,
 ) -> Result<Transaction<'ctx>, BookKeepError> {
     // First, process all postings, except the one without balance and amount,
@@ -162,15 +190,25 @@ pub fn add_transaction<'ctx>(
     let mut postings = bcc::Vec::with_capacity_in(txn.posts.len(), ctx.arena);
     let mut unfilled: Option<Tracked<usize>> = None;
     let mut balance = Amount::default();
+    scratch.clear();
+    collect_tags(ctx, &txn.metadata, scratch);
+    let tags =
+        applied_tags
+            .overlay(ctx.arena, scratch)
+            .map_err(|key| BookKeepError::DuplicateTag {
+                key: key.as_str().to_string(),
+                posting: None,
+            })?;
     let txn_details: &'ctx Details<'ctx> = ctx.arena.alloc(Details {
         payee: ctx.arena.alloc_str(&txn.payee),
         clear_state: txn.clear_state,
+        tags,
     });
     for (i, posting) in txn.posts.iter().enumerate() {
         let posting = posting.as_undecorated();
         let account_span = posting.account.span();
         let account = ctx.accounts.ensure(posting.account.as_undecorated());
-        let details = posting_details(ctx, txn_details, posting);
+        let details = posting_details(ctx, txn_details, scratch, posting)?;
         let (evaluated, price_event) = match process_posting(ctx, bal, txn.date, account, posting)?
         {
             (Some(x), y) => (x, y),
@@ -555,12 +593,13 @@ fn posting_lot_exchange<'a, 'ctx>(
 }
 
 /// Returns the [`Details`] of the posting, sharing `txn`'s unless the posting
-/// overrides the payee or the clear state.
+/// overrides the payee, the clear state or a tag.
 fn posting_details<'ctx>(
-    ctx: &ReportContext<'ctx>,
+    ctx: &mut ReportContext<'ctx>,
     txn: &'ctx Details<'ctx>,
+    scratch: &mut Vec<TagEntry<'ctx>>,
     posting: &syntax::tracked::Posting,
-) -> &'ctx Details<'ctx> {
+) -> Result<&'ctx Details<'ctx>, BookKeepError> {
     // Per-posting `; Payee: ...` metadata overrides the transaction payee.
     let payee = posting_payee_override(ctx, posting);
     // An unmarked posting takes the state of the transaction.
@@ -568,13 +607,65 @@ fn posting_details<'ctx>(
         ClearState::Uncleared => None,
         marked => Some(marked),
     };
-    if payee.is_none() && clear_state.is_none_or(|state| state == txn.clear_state) {
-        return txn;
+    scratch.clear();
+    collect_tags(ctx, &posting.metadata, scratch);
+    if payee.is_none()
+        && clear_state.is_none_or(|state| state == txn.clear_state)
+        && scratch.is_empty()
+    {
+        return Ok(txn);
     }
-    ctx.arena.alloc(Details {
+    let tags = txn
+        .tags
+        .overlay(ctx.arena, scratch)
+        .map_err(|key| BookKeepError::DuplicateTag {
+            key: key.as_str().to_string(),
+            posting: Some(posting.account.span()),
+        })?;
+    Ok(ctx.arena.alloc(Details {
         payee: payee.unwrap_or(txn.payee),
         clear_state: clear_state.unwrap_or(txn.clear_state),
-    })
+        tags,
+    }))
+}
+
+/// Appends the tags in `metadata` to `out`.
+fn collect_tags<'ctx>(
+    ctx: &mut ReportContext<'ctx>,
+    metadata: &[syntax::Metadata<'_>],
+    out: &mut Vec<TagEntry<'ctx>>,
+) {
+    for m in metadata {
+        match m {
+            syntax::Metadata::WordTags(tags) => {
+                for tag in tags {
+                    out.push(TagEntry {
+                        key: ctx.tags.ensure(tag),
+                        value: None,
+                    });
+                }
+            }
+            syntax::Metadata::KeyValueTag { key, value } => {
+                out.push(tag_entry(ctx, key, Some(value)))
+            }
+            syntax::Metadata::Comment(_) => (),
+        }
+    }
+}
+
+/// Builds a [`TagEntry`] out of the syntax.
+pub(super) fn tag_entry<'ctx>(
+    ctx: &mut ReportContext<'ctx>,
+    key: &str,
+    value: Option<&syntax::MetadataValue<'_>>,
+) -> TagEntry<'ctx> {
+    let value = value.map(|v| match v {
+        syntax::MetadataValue::Text(t) | syntax::MetadataValue::Expr(t) => &*ctx.arena.alloc_str(t),
+    });
+    TagEntry {
+        key: ctx.tags.ensure(key),
+        value,
+    }
 }
 
 /// Returns the per-posting payee override (`; Payee: <name>` metadata), if any,
@@ -601,7 +692,30 @@ mod tests {
         payee: &'ctx str,
         clear_state: ClearState,
     ) -> &'ctx Details<'ctx> {
-        ctx.arena.alloc(Details { payee, clear_state })
+        ctx.arena.alloc(Details {
+            payee,
+            clear_state,
+            tags: TagSet::default(),
+        })
+    }
+
+    /// Details of an uncleared posting with the `; Payee: {payee}` metadata,
+    /// which is also a tag.
+    fn payee_details<'ctx>(ctx: &mut ReportContext<'ctx>, payee: &'ctx str) -> &'ctx Details<'ctx> {
+        let key = ctx.tags.ensure("Payee");
+        let tags = TagSet::new(
+            ctx.arena,
+            &mut [TagEntry {
+                key,
+                value: Some(payee),
+            }],
+        )
+        .unwrap();
+        ctx.arena.alloc(Details {
+            payee,
+            clear_state: ClearState::Uncleared,
+            tags,
+        })
     }
 
     use bumpalo::Bump;
@@ -638,7 +752,15 @@ mod tests {
         let txn = parse_transaction(input);
         let mut price_repos = PriceRepositoryBuilder::default();
 
-        let got_err = add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).unwrap_err();
+        let got_err = add_transaction(
+            &mut ctx,
+            &mut price_repos,
+            &mut bal,
+            TagSet::default(),
+            &mut Vec::new(),
+            &txn,
+        )
+        .unwrap_err();
 
         assert!(
             matches!(got_err, BookKeepError::BalanceAssertionFailure { .. }),
@@ -664,7 +786,15 @@ mod tests {
         let txn = parse_transaction(input);
         let mut price_repos = PriceRepositoryBuilder::default();
 
-        let got_err = add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).unwrap_err();
+        let got_err = add_transaction(
+            &mut ctx,
+            &mut price_repos,
+            &mut bal,
+            TagSet::default(),
+            &mut Vec::new(),
+            &txn,
+        )
+        .unwrap_err();
 
         assert!(
             matches!(got_err, BookKeepError::BalanceAssertionFailure { .. }),
@@ -706,7 +836,15 @@ mod tests {
         let txn = parse_transaction(input);
         let mut price_repos = PriceRepositoryBuilder::default();
 
-        let _ = add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect("must succeed");
+        let _ = add_transaction(
+            &mut ctx,
+            &mut price_repos,
+            &mut bal,
+            TagSet::default(),
+            &mut Vec::new(),
+            &txn,
+        )
+        .expect("must succeed");
 
         let want_balance: Balance = hashmap! {
             ctx.accounts.ensure("Account 1") =>
@@ -746,8 +884,15 @@ mod tests {
         let txn = parse_transaction(input);
         let mut price_repos = PriceRepositoryBuilder::default();
 
-        let got =
-            add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect("must succeed");
+        let got = add_transaction(
+            &mut ctx,
+            &mut price_repos,
+            &mut bal,
+            TagSet::default(),
+            &mut Vec::new(),
+            &txn,
+        )
+        .expect("must succeed");
 
         let want = Transaction {
             details: details(&ctx, "Sample", ClearState::Uncleared),
@@ -756,19 +901,19 @@ mod tests {
                 [
                     Posting {
                         account: ctx.accounts.ensure("Account 1"),
-                        details: details(&ctx, "Posting 1", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 1"),
                         amount: Amount::from_value(ctx.commodities.ensure("JPY"), dec!(200)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        details: details(&ctx, "Posting 2", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 2"),
                         amount: Amount::from_value(ctx.commodities.ensure("JPY"), dec!(-100)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        details: details(&ctx, "Posting 3", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 3"),
                         amount: Amount::from_value(ctx.commodities.ensure("JPY"), dec!(-100)),
                         converted_amount: None,
                     },
@@ -817,8 +962,15 @@ mod tests {
         let txn = parse_transaction(input);
         let mut price_repos = PriceRepositoryBuilder::default();
 
-        let got =
-            add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect("must succeed");
+        let got = add_transaction(
+            &mut ctx,
+            &mut price_repos,
+            &mut bal,
+            TagSet::default(),
+            &mut Vec::new(),
+            &txn,
+        )
+        .expect("must succeed");
 
         let want = Transaction {
             details: details(&ctx, "Sample", ClearState::Uncleared),
@@ -827,25 +979,25 @@ mod tests {
                 [
                     Posting {
                         account: ctx.accounts.ensure("Account 1"),
-                        details: details(&ctx, "Posting 1", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 1"),
                         amount: Amount::from_value(jpy, dec!(200)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        details: details(&ctx, "Posting 2", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 2"),
                         amount: Amount::from_value(jpy, dec!(100)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 3"),
-                        details: details(&ctx, "Posting 3", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 3"),
                         amount: Amount::from_value(jpy, dec!(150)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 4"),
-                        details: details(&ctx, "Posting 4", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 4"),
                         amount: Amount::from_value(jpy, dec!(-450)),
                         converted_amount: None,
                     },
@@ -874,8 +1026,15 @@ mod tests {
         "};
         let txn = parse_transaction(input);
         let mut price_repos = PriceRepositoryBuilder::default();
-        let got =
-            add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect("must succeed");
+        let got = add_transaction(
+            &mut ctx,
+            &mut price_repos,
+            &mut bal,
+            TagSet::default(),
+            &mut Vec::new(),
+            &txn,
+        )
+        .expect("must succeed");
         let want = Transaction {
             details: details(&ctx, "Sample", ClearState::Uncleared),
             date: date(2024, 8, 1),
@@ -883,25 +1042,25 @@ mod tests {
                 [
                     Posting {
                         account: ctx.accounts.ensure("Account 1"),
-                        details: details(&ctx, "Posting 1", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 1"),
                         amount: Amount::from_value(jpy, dec!(1200)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        details: details(&ctx, "Posting 2", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 2"),
                         amount: Amount::from_value(eur, dec!(234)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 3"),
-                        details: details(&ctx, "Posting 3", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 3"),
                         amount: Amount::from_value(chf, dec!(34.56)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 4"),
-                        details: details(&ctx, "Posting 4", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 4"),
                         amount: Amount::from_iter([
                             (jpy, dec!(-1200)),
                             (eur, dec!(-234)),
@@ -930,8 +1089,15 @@ mod tests {
         let mut bal = Balance::default();
         let mut price_repos = PriceRepositoryBuilder::default();
 
-        let got =
-            add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect_err("must fail");
+        let got = add_transaction(
+            &mut ctx,
+            &mut price_repos,
+            &mut bal,
+            TagSet::default(),
+            &mut Vec::new(),
+            &txn,
+        )
+        .expect_err("must fail");
 
         assert_eq!(
             got,
@@ -954,8 +1120,15 @@ mod tests {
         let mut bal = Balance::default();
         let mut price_repos = PriceRepositoryBuilder::default();
 
-        let got =
-            add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect_err("must fail");
+        let got = add_transaction(
+            &mut ctx,
+            &mut price_repos,
+            &mut bal,
+            TagSet::default(),
+            &mut Vec::new(),
+            &txn,
+        )
+        .expect_err("must fail");
 
         assert_eq!(
             got,
@@ -977,8 +1150,15 @@ mod tests {
         let txn = parse_transaction(input);
         let mut price_repos = PriceRepositoryBuilder::default();
 
-        let got =
-            add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect("must succeed");
+        let got = add_transaction(
+            &mut ctx,
+            &mut price_repos,
+            &mut bal,
+            TagSet::default(),
+            &mut Vec::new(),
+            &txn,
+        )
+        .expect("must succeed");
 
         let okane = ctx.commodities.resolve("OKANE").unwrap();
         let jpy = ctx.commodities.resolve("JPY").unwrap();
@@ -989,13 +1169,13 @@ mod tests {
                 [
                     Posting {
                         account: ctx.accounts.ensure("Account 1"),
-                        details: details(&ctx, "Posting 1", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 1"),
                         amount: Amount::from_value(okane, dec!(12)),
                         converted_amount: Some(SingleAmount::from_value(jpy, dec!(1200))),
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        details: details(&ctx, "Posting 2", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 2"),
                         amount: Amount::from_value(jpy, dec!(-1200)),
                         converted_amount: None,
                     },
@@ -1036,8 +1216,15 @@ mod tests {
         let okane = ctx.commodities.ensure("OKANE");
         let jpy = ctx.commodities.ensure("JPY");
 
-        let got =
-            add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect("must succeed");
+        let got = add_transaction(
+            &mut ctx,
+            &mut price_repos,
+            &mut bal,
+            TagSet::default(),
+            &mut Vec::new(),
+            &txn,
+        )
+        .expect("must succeed");
 
         let want = Transaction {
             details: details(&ctx, "Sample", ClearState::Uncleared),
@@ -1046,13 +1233,13 @@ mod tests {
                 [
                     Posting {
                         account: ctx.accounts.ensure("Account 1"),
-                        details: details(&ctx, "Posting 1", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 1"),
                         amount: Amount::from_value(okane, dec!(12)),
                         converted_amount: Some(SingleAmount::from_value(jpy, dec!(1200))),
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        details: details(&ctx, "Posting 2", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 2"),
                         amount: Amount::from_value(jpy, dec!(-1200)),
                         converted_amount: None,
                     },
@@ -1079,8 +1266,15 @@ mod tests {
         let txn = parse_transaction(input);
         let mut price_repos = PriceRepositoryBuilder::default();
 
-        let got =
-            add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect("must succeed");
+        let got = add_transaction(
+            &mut ctx,
+            &mut price_repos,
+            &mut bal,
+            TagSet::default(),
+            &mut Vec::new(),
+            &txn,
+        )
+        .expect("must succeed");
 
         let okane = ctx.commodities.resolve("OKANE").unwrap();
         let jpy = ctx.commodities.resolve("JPY").unwrap();
@@ -1091,19 +1285,19 @@ mod tests {
                 [
                     Posting {
                         account: ctx.accounts.ensure("Account 1"),
-                        details: details(&ctx, "Posting 1", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 1"),
                         amount: Amount::from_value(okane, dec!(-12)),
                         converted_amount: Some(SingleAmount::from_value(jpy, dec!(-1440))),
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        details: details(&ctx, "Posting 2", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 2"),
                         amount: Amount::from_value(jpy, dec!(1440)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Income"),
-                        details: details(&ctx, "Posting 3", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 3"),
                         amount: Amount::from_value(jpy, dec!(-240)),
                         converted_amount: None,
                     },
@@ -1144,8 +1338,15 @@ mod tests {
         let txn = parse_transaction(input);
         let mut price_repos = PriceRepositoryBuilder::default();
 
-        let got =
-            add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect("must succeed");
+        let got = add_transaction(
+            &mut ctx,
+            &mut price_repos,
+            &mut bal,
+            TagSet::default(),
+            &mut Vec::new(),
+            &txn,
+        )
+        .expect("must succeed");
 
         let okane = ctx.commodities.resolve("OKANE").unwrap();
         let jpy = ctx.commodities.resolve("JPY").unwrap();
@@ -1156,13 +1357,13 @@ mod tests {
                 [
                     Posting {
                         account: ctx.accounts.ensure("Account 1"),
-                        details: details(&ctx, "Posting 1", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 1"),
                         amount: Amount::from_value(okane, dec!(-12)),
                         converted_amount: Some(SingleAmount::from_value(jpy, dec!(-1440))),
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        details: details(&ctx, "Posting 2", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 2"),
                         amount: Amount::from_value(jpy, dec!(1000)),
                         converted_amount: Some(SingleAmount::from_value(
                             okane,
@@ -1171,7 +1372,7 @@ mod tests {
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 3"),
-                        details: details(&ctx, "Posting 3", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Posting 3"),
                         amount: Amount::from_value(jpy, dec!(440)),
                         converted_amount: Some(SingleAmount::from_value(
                             okane,
@@ -1220,8 +1421,15 @@ mod tests {
         let txn = parse_transaction(input);
         let mut price_repos = PriceRepositoryBuilder::default();
 
-        let got =
-            add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect("must succeed");
+        let got = add_transaction(
+            &mut ctx,
+            &mut price_repos,
+            &mut bal,
+            TagSet::default(),
+            &mut Vec::new(),
+            &txn,
+        )
+        .expect("must succeed");
         let eur = ctx.commodities.resolve("EUR").unwrap();
         let want = Transaction {
             details: details(&ctx, "Petrol Station", ClearState::Uncleared),
@@ -1236,19 +1444,19 @@ mod tests {
                     },
                     Posting {
                         account: ctx.accounts.ensure("Expenses:Commissions"),
-                        details: details(&ctx, "Bank", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Bank"),
                         amount: Amount::from_value(chf, dec!(1.50)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Expenses:Commissions"),
-                        details: details(&ctx, "Bank", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Bank"),
                         amount: Amount::from_value(eur, dec!(0.06)),
                         converted_amount: Some(SingleAmount::from_value(chf, dec!(0.065412))),
                     },
                     Posting {
                         account: ctx.accounts.ensure("Expenses:Commissions"),
-                        details: details(&ctx, "Bank", ClearState::Uncleared),
+                        details: payee_details(&mut ctx, "Bank"),
                         amount: Amount::from_value(chf, dec!(0.07)),
                         converted_amount: None,
                     },
