@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use okane_core::report::ReportContext;
 use okane_core::report::query::Ledger;
 use ratatui::DefaultTerminal;
@@ -119,6 +119,17 @@ pub(super) fn key_to_message(app: &App<'_>, key: KeyEvent) -> Option<Message> {
         None => {}
     }
 
+    // `M-m` switches the session's search syntax while a search is up, in
+    // every phase, like `M-m` of Emacs' migemo.el in isearch. Only with
+    // migemo, so that without it the key is what it always was.
+    if key.code == KeyCode::Char('m')
+        && key.modifiers.contains(KeyModifiers::ALT)
+        && app.translator.has_migemo()
+        && app.is_searching()
+    {
+        return Some(Message::ToggleSearchSyntax);
+    }
+
     // Each screen owns its own keys; the focused component maps them to its
     // message type. Keys it doesn't consume fall through to the global keys
     // below (quit, reload), which is how e.g. `q` on balance reaches the quit
@@ -158,7 +169,7 @@ mod tests {
     use super::super::register::{RegisterMessage, RegisterScope, RegisterView};
     use super::super::search::{
         Search, SearchDirection, SearchIntent, SearchMatch, SearchMessage, SearchMode, SearchPhase,
-        SearchState,
+        SearchState, SearchSyntax, Translator,
     };
     use super::super::testing::{make_account, query_state};
 
@@ -401,6 +412,48 @@ mod tests {
                 origin: 0,
             },
             matches: Some(Ok(SearchMatch::from(vec![0]))),
+        }
+    }
+
+    fn search_in(mode: SearchMode) -> Search {
+        let mut search = fixed_search();
+        search.intent.mode = mode;
+        search
+    }
+
+    fn alt_key(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT)
+    }
+
+    /// `M-m` switches the session's search syntax in every phase of a search,
+    /// on both screens, and only with migemo: without it, or with no search
+    /// up, the key is what it was before.
+    #[test]
+    fn alt_m_toggles_the_search_syntax_only_with_migemo() {
+        let arena = Bump::new();
+        let (_ctx, account) = make_account(&arena, "Assets:Cash");
+        let migemo = Translator::migemo(crate::ui::migemo::tests::tiny_dict());
+        let toggle = Some(Message::ToggleSearchSyntax);
+        for mode in [
+            SearchMode::Modal(SearchPhase::Incremental),
+            SearchMode::Modal(SearchPhase::Fixed),
+            SearchMode::Interactive,
+        ] {
+            let mut balance = app().with_search(&migemo, SearchSyntax::Migemo);
+            assert_ne!(key_to_message(&balance, alt_key('m')), toggle);
+            balance.balance.search.active = Some(search_in(mode));
+            assert_eq!(key_to_message(&balance, alt_key('m')), toggle, "{mode:?}");
+
+            let mut register = app().with_search(&migemo, SearchSyntax::Migemo);
+            register.screen = register_screen(account);
+            if let Screen::Register(view) = &mut register.screen {
+                view.search.active = Some(search_in(mode));
+            }
+            assert_eq!(key_to_message(&register, alt_key('m')), toggle, "{mode:?}");
+
+            let mut plain = app();
+            plain.balance.search.active = Some(search_in(mode));
+            assert_ne!(key_to_message(&plain, alt_key('m')), toggle, "{mode:?}");
         }
     }
 

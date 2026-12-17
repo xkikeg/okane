@@ -24,7 +24,7 @@ use super::overlay::{Overlay, ScrollDelta};
 use super::register::{
     RegisterAction, RegisterMessage, RegisterRow, RegisterScope, RegisterSnapshot, RegisterView,
 };
-use super::search::SearchState;
+use super::search::{SearchContext, SearchState, SearchSyntax, Translator};
 
 /// Top-level screen the user is currently looking at.
 #[derive(Debug)]
@@ -63,6 +63,9 @@ pub enum Message {
     QuitImmediate,
     /// Re-read the ledger data from disk (`r` / `F5`), keeping the UI state.
     Reload,
+    /// Switch the session's search syntax between migemo and regex (`M-m`),
+    /// and match the focused screen's search again in the new one.
+    ToggleSearchSyntax,
 }
 
 /// Effect requested by [`App::update`] that requires resources the pure
@@ -92,6 +95,15 @@ pub struct UiSnapshot {
     register: Option<RegisterSnapshot>,
     /// The register screen's search history (see [`App::register_last_search`]).
     register_last_search: String,
+    /// The session's search syntax (see [`App::search_syntax`]).
+    search_syntax: SearchSyntax,
+}
+
+impl UiSnapshot {
+    /// The search syntax the session had.
+    pub fn search_syntax(&self) -> SearchSyntax {
+        self.search_syntax
+    }
 }
 
 /// Application state for the TUI session.
@@ -115,6 +127,15 @@ pub struct App<'ctx> {
     /// open: a register view lives only as long as one drill-in, but its
     /// history is the register screen's, separate from the balance one.
     pub register_last_search: String,
+    /// How both screens' searches turn a typed pattern into a regex (plain, or
+    /// migemo). Borrowed from the session config, which owns the migemo
+    /// dictionary and outlives every app a reload builds.
+    pub translator: &'ctx Translator,
+    /// What both screens' search patterns are read as. The session's rather
+    /// than a screen's, so `M-m` on one screen holds on the other, and kept
+    /// across reloads by [`UiSnapshot`]. Always [`SearchSyntax::Regex`]
+    /// without migemo.
+    pub search_syntax: SearchSyntax,
     pub should_quit: bool,
 }
 
@@ -135,8 +156,45 @@ impl<'ctx> App<'ctx> {
             error_toast: None,
             query,
             register_last_search: String::new(),
+            translator: Translator::PLAIN,
+            search_syntax: SearchSyntax::Regex,
             should_quit: false,
         }
+    }
+
+    /// Searches both screens through `translator`, the translation the
+    /// session was configured with (plain regex, or migemo), reading patterns
+    /// in `syntax` until `M-m` switches it.
+    pub fn with_search(mut self, translator: &'ctx Translator, syntax: SearchSyntax) -> Self {
+        self.search_syntax = if translator.has_migemo() {
+            syntax
+        } else {
+            SearchSyntax::Regex
+        };
+        self.translator = translator;
+        self
+    }
+
+    /// What the screens' searches translate their patterns through.
+    pub fn search_context(&self) -> SearchContext<'ctx> {
+        SearchContext {
+            translator: self.translator,
+            syntax: self.search_syntax,
+        }
+    }
+
+    /// Whether the focused screen has a search up, which `M-m` acts on.
+    pub fn is_searching(&self) -> bool {
+        match &self.screen {
+            Screen::Balance => self.balance.search.active.is_some(),
+            Screen::Register(view) => view.search.active.is_some(),
+        }
+    }
+
+    /// The syntax to show in the search bar, or `None` without migemo, where
+    /// there is no choice to show.
+    pub fn shown_search_syntax(&self) -> Option<SearchSyntax> {
+        self.translator.has_migemo().then_some(self.search_syntax)
     }
 
     /// Builds an app from pre-derived balance rows, with no backing tree.
@@ -156,6 +214,8 @@ impl<'ctx> App<'ctx> {
             error_toast: None,
             query,
             register_last_search: String::new(),
+            translator: Translator::PLAIN,
+            search_syntax: SearchSyntax::Regex,
             should_quit: false,
         }
     }
@@ -205,7 +265,7 @@ impl<'ctx> App<'ctx> {
             // cross-screen effect App owns.
             Message::Balance(balance_msg) => {
                 if matches!(self.screen, Screen::Balance)
-                    && let Some(action) = self.balance.update(balance_msg)
+                    && let Some(action) = self.balance.update(balance_msg, self.search_context())
                 {
                     return Some(match action {
                         BalanceAction::OpenRegister { scope } => Command::LoadRegister { scope },
@@ -213,8 +273,9 @@ impl<'ctx> App<'ctx> {
                 }
             }
             Message::Register(register_msg) => {
+                let cx = self.search_context();
                 if let Screen::Register(view) = &mut self.screen
-                    && let Some(action) = view.update(register_msg)
+                    && let Some(action) = view.update(register_msg, cx)
                 {
                     match action {
                         RegisterAction::Leave => {
@@ -230,6 +291,16 @@ impl<'ctx> App<'ctx> {
                 }
             }
             Message::Reload => return Some(Command::Reload),
+            Message::ToggleSearchSyntax => {
+                if self.translator.has_migemo() {
+                    self.search_syntax = self.search_syntax.toggled();
+                    let cx = self.search_context();
+                    match &mut self.screen {
+                        Screen::Balance => self.balance.recompute_search(cx),
+                        Screen::Register(view) => view.recompute_search(cx),
+                    }
+                }
+            }
             Message::ShowHelp => self.overlay = Some(Overlay::Help(help::popup(&self.screen))),
             Message::ShowOptions => {
                 self.overlay = Some(Overlay::Options(OptionsForm::new(&self.query.options)));
@@ -265,7 +336,7 @@ impl<'ctx> App<'ctx> {
     /// fulfilled.
     pub fn show_register(&mut self, scope: RegisterScope<'ctx>, rows: Vec<RegisterRow<'ctx>>) {
         let mut view = RegisterView::new(scope, rows);
-        view.search = SearchState::with_last(std::mem::take(&mut self.register_last_search));
+        view.search = SearchState::new(std::mem::take(&mut self.register_last_search));
         self.screen = Screen::Register(Box::new(view));
     }
 
@@ -284,7 +355,12 @@ impl<'ctx> App<'ctx> {
             view.nav.select_item(min(snapshot.cursor(), last));
         }
         let history = std::mem::take(&mut self.register_last_search);
-        view.search.restore(snapshot.search(), &history, &view.rows);
+        view.search.restore(
+            snapshot.search(),
+            &history,
+            &view.rows,
+            self.search_context(),
+        );
         self.screen = Screen::Register(Box::new(view));
     }
 
@@ -302,6 +378,7 @@ impl<'ctx> App<'ctx> {
                 Screen::Balance => self.register_last_search.clone(),
                 Screen::Register(view) => view.search.last.clone(),
             },
+            search_syntax: self.search_syntax,
         }
     }
 
@@ -318,7 +395,11 @@ impl<'ctx> App<'ctx> {
         &mut self,
         snapshot: &'s UiSnapshot,
     ) -> Option<(RegisterScope<'ctx>, &'s RegisterSnapshot)> {
-        self.balance.restore(&snapshot.balance);
+        if self.translator.has_migemo() {
+            self.search_syntax = snapshot.search_syntax;
+        }
+        self.balance
+            .restore(&snapshot.balance, self.search_context());
         self.register_last_search = snapshot.register_last_search.clone();
 
         let register = snapshot.register.as_ref()?;
@@ -855,6 +936,55 @@ mod tests {
         let view = assert_matches!(&app.screen, Screen::Register(view) => view);
         assert_eq!(&view.search.last, "b");
         assert!(view.search.active.is_none());
+    }
+
+    fn toggle_syntax(app: &mut App<'_>) {
+        app.update(Message::ToggleSearchSyntax);
+    }
+
+    /// The search syntax is the session's: `M-m` on the register holds on the
+    /// balance screen and on registers opened later, and survives a reload.
+    #[test]
+    fn search_syntax_is_the_sessions() {
+        let arena = Bump::new();
+        let translator = Translator::migemo(crate::ui::migemo::tests::tiny_dict());
+        let (ctx, app) = make_balance_app(&arena, ACCOUNTS);
+        let mut app = app.with_search(&translator, SearchSyntax::Migemo);
+        let scope = RegisterScope::Single(ctx.account("Assets:Cash").unwrap());
+        app.show_register(scope, abc_rows());
+        register_search(&mut app, "c");
+        toggle_syntax(&mut app);
+        assert_eq!(app.search_syntax, SearchSyntax::Regex);
+        assert_eq!(app.shown_search_syntax(), Some(SearchSyntax::Regex));
+        // The register's search matched again, in the new syntax.
+        let view = assert_matches!(&app.screen, Screen::Register(view) => view);
+        assert_eq!(view.search.active.as_ref().unwrap().matched_rows(), [2]);
+
+        app.update(Message::Register(RegisterMessage::Leave));
+        assert_eq!(app.search_syntax, SearchSyntax::Regex);
+        app.show_register(scope, abc_rows());
+        assert_eq!(app.search_syntax, SearchSyntax::Regex);
+
+        let snapshot = app.snapshot();
+        let mut next = next_app(&ctx, ACCOUNTS).with_search(&translator, SearchSyntax::Migemo);
+        next.restore(&snapshot);
+        assert_eq!(next.search_syntax, SearchSyntax::Regex);
+    }
+
+    /// Without migemo there is no syntax to switch or show: every pattern is
+    /// a regex, even when the session was asked to start in migemo syntax.
+    #[test]
+    fn search_syntax_is_regex_without_migemo() {
+        let arena = Bump::new();
+        let (_ctx, account) = make_account(&arena, "Assets:Cash");
+        let mut app = app_no_rows().with_search(Translator::PLAIN, SearchSyntax::Migemo);
+        assert_eq!(app.search_syntax, SearchSyntax::Regex);
+        assert_eq!(app.shown_search_syntax(), None);
+
+        app.show_register(RegisterScope::Single(account), abc_rows());
+        register_search(&mut app, "c");
+        toggle_syntax(&mut app);
+        assert_eq!(app.search_syntax, SearchSyntax::Regex);
     }
 
     #[test]
