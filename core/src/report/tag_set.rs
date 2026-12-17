@@ -136,6 +136,14 @@ impl<'arena> TagSet<'arena> {
             .map(|i| &self.0[i])
     }
 
+    /// Returns the entry whose key is `key`, if any.
+    pub fn get_str(&self, key: &str) -> Option<&TagEntry<'arena>> {
+        self.0
+            .binary_search_by_key(&key, |e| e.key.as_str())
+            .ok()
+            .map(|i| &self.0[i])
+    }
+
     /// Returns `true` if there's no tag.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
