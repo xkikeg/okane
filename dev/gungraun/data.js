@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797449516391,
+  "lastUpdate": 1797493175303,
   "repoUrl": "https://github.com/xkikeg/okane",
   "entries": {
     "Gungraun Benchmark": [
@@ -2753,6 +2753,95 @@ window.BENCHMARK_DATA = {
           {
             "name": "query_register::register/sort_date_cold",
             "value": 13677298,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_warm",
+            "value": 5138837,
+            "unit": "instructions"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "committer": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "distinct": true,
+          "id": "4141b22ab968ec7fc3e2527a1296ec8129e91cb2",
+          "message": "ci: check PR benchmarks by instruction count first\n\nThe wall-time bench compares a PR against main's latest result on\ngh-pages, which usually ran on a runner with another CPU, so most of its\nalerts were the machine rather than the change (issue 625). Benchmarking\nthe base commit on the same runner (#626) fixes that, but doubles the\nlongest PR job to ~30 minutes.\n\nThe gungraun bench already runs the base commit on the same runner, in\n~3 minutes, and its instruction counts moved by less than 1% in PRs that\ndon't touch the report code. So PRs run it first, with a limit of +5%\ninstructions per bench. Within it, that is the whole check.\n\nBeyond it, what matters is whether the PR got slower, so a new\nwall-time job runs #626's comparison: the wall-time bench on the base\ncommit and on the PR on one runner, failing beyond 150%. The `bench`\nlabel runs it too, for changes gungraun's benches don't cover.\n\nci.yml's wall-time bench runs only on pushes to main now, to keep its\nhistory on gh-pages. It no longer fails anything, and comments only\nbeyond 300%, as the runner alone can account for 1.7x. Without it, CI no\nlonger needs to write to pull requests.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T08:37:38+01:00",
+          "tree_id": "345d8cee487407098b09647f555ddf90eee64416",
+          "url": "https://github.com/xkikeg/okane/commit/4141b22ab968ec7fc3e2527a1296ec8129e91cb2"
+        },
+        "date": 1797493173372,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "load_process::load_on_memory/small",
+            "value": 108475667,
+            "unit": "instructions"
+          },
+          {
+            "name": "load_process::process/small",
+            "value": 159241677,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical",
+            "value": 38259240,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical_pricedb",
+            "value": 36309374,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_up_to_date",
+            "value": 49322,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/date_range_middle20",
+            "value": 11282090,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/account_filter",
+            "value": 716009,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical",
+            "value": 29292164,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical_pricedb",
+            "value": 31551468,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/date_range_middle20",
+            "value": 1412174,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/default",
+            "value": 5138760,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_cold",
+            "value": 13676656,
             "unit": "instructions"
           },
           {
