@@ -20,7 +20,7 @@ use super::{
     balance::{Balance, BalanceError},
     context::ReportContext,
     eval::{Amount, Evaluable, OwnedEvalError, PostingAmount, SingleAmount},
-    price_db::{PriceEvent, PriceRepositoryBuilder, PriceSource},
+    price_db::{InvalidPriceError, PriceEvent, PriceRepositoryBuilder, PriceSource},
     transaction::{Posting, Transaction},
 };
 
@@ -59,6 +59,10 @@ pub enum BookKeepError {
     ZeroAmountWithExchange(TrackedSpan),
     #[error("cost or lot exchange must not be zero")]
     ZeroExchangeRate(TrackedSpan),
+    #[error("cost or lot exchange must not be negative")]
+    NegativeExchangeRate(TrackedSpan),
+    #[error("failed to register the price")]
+    InvalidPrice(#[source] InvalidPriceError),
     #[error("cost or lot exchange must have different commodity from the amount commodity")]
     ExchangeWithAmountCommodity {
         posting_amount: TrackedSpan,
@@ -139,6 +143,11 @@ impl BookKeepError {
                     .span(parsed_span.resolve(exchange))
                     .label("exchange with zero amount"),
             ],
+            BookKeepError::NegativeExchangeRate(exchange) => vec![
+                AnnotationKind::Primary
+                    .span(parsed_span.resolve(exchange))
+                    .label("exchange with negative amount"),
+            ],
             BookKeepError::ExchangeWithAmountCommodity {
                 posting_amount,
                 exchange,
@@ -207,7 +216,9 @@ pub fn add_transaction<'ctx>(
             }
         };
         if let Some(event) = price_event {
-            price_repos.insert_price(PriceSource::Ledger, event);
+            price_repos
+                .insert_price(PriceSource::Ledger, event)
+                .map_err(BookKeepError::InvalidPrice)?;
         }
         balance += evaluated.balance_delta;
         postings.push(Posting {
@@ -420,6 +431,8 @@ fn posting_price_event<'ctx>(
                 price_y: *rate,
                 date,
             },
+            // zero amount with total cost tells no rate.
+            Exchange::Total(_) if amount.value.is_zero() => return Ok(None),
             Exchange::Total(total) => PriceEvent {
                 price_x: amount.abs(),
                 price_y: *total,
@@ -437,9 +450,13 @@ enum Exchange<'ctx> {
 
 impl<'ctx> Exchange<'ctx> {
     fn is_zero(&self) -> bool {
+        self.value().is_zero()
+    }
+
+    fn value(&self) -> Decimal {
         match self {
-            Exchange::Total(x) => x.value.is_zero(),
-            Exchange::Rate(x) => x.value.is_zero(),
+            Exchange::Total(x) => x.value,
+            Exchange::Rate(x) => x.value,
         }
     }
 
@@ -467,6 +484,9 @@ impl<'ctx> Exchange<'ctx> {
         };
         if rate.is_zero() {
             return Err(BookKeepError::ZeroExchangeRate(exchange.span()));
+        }
+        if rate.value().is_sign_negative() {
+            return Err(BookKeepError::NegativeExchangeRate(exchange.span()));
         }
         match posting_amount {
             PostingAmount::Zero => Err(BookKeepError::ZeroAmountWithExchange(exchange.span())),
@@ -530,14 +550,16 @@ fn check_balance<'ctx>(
             }
         }
         // deduced price is logged to price repository.
-        price_repos.insert_price(
-            PriceSource::Ledger,
-            PriceEvent {
-                date,
-                price_x: a1.abs(),
-                price_y: a2.abs(),
-            },
-        );
+        price_repos
+            .insert_price(
+                PriceSource::Ledger,
+                PriceEvent {
+                    date,
+                    price_x: a1.abs(),
+                    price_y: a2.abs(),
+                },
+            )
+            .map_err(BookKeepError::InvalidPrice)?;
         return Ok(());
     }
     if !balance.is_zero() {
@@ -937,6 +959,51 @@ mod tests {
         assert_eq!(
             got,
             BookKeepError::ZeroExchangeRate(TrackedSpan::new(48..55))
+        );
+    }
+
+    #[test]
+    fn add_transaction_fails_when_posting_has_negative_cost() {
+        let input = indoc! {"
+            2024/08/01 Sample
+              Account 1            1 AAPL @ -1 USD
+              Account 2
+        "};
+        let txn = parse_transaction(input);
+        let arena = Bump::new();
+        let mut ctx = ReportContext::new(&arena);
+        let mut bal = Balance::default();
+        let mut price_repos = PriceRepositoryBuilder::default();
+
+        let got =
+            add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect_err("must fail");
+
+        assert_eq!(
+            got,
+            BookKeepError::NegativeExchangeRate(TrackedSpan::new(48..56))
+        );
+    }
+
+    #[test]
+    fn add_transaction_zero_amount_with_total_cost_records_no_price() {
+        let input = indoc! {"
+            2024/08/01 Sample
+              Account 1            0 AAPL @@ 10 USD
+              Account 2
+        "};
+        let txn = parse_transaction(input);
+        let arena = Bump::new();
+        let mut ctx = ReportContext::new(&arena);
+        let mut bal = Balance::default();
+        let mut price_repos = PriceRepositoryBuilder::default();
+
+        add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect("must succeed");
+
+        assert_eq!(price_repos.to_events(), vec![]);
+        let usd = ctx.commodities.resolve("USD").unwrap();
+        assert_eq!(
+            bal.get(ctx.accounts.ensure("Account 2")),
+            Some(&Amount::from_value(usd, dec!(-10)))
         );
     }
 
