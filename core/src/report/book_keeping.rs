@@ -291,7 +291,7 @@ fn process_posting<'ctx>(
                     .and_then(|x| x.try_into())
                     .map_err(|e| map_eval_err(ctx, e, balance_span.clone()))?;
                 let diff = current.assert_balance(&expected);
-                if !diff.is_absolute_zero() {
+                if !diff.is_zero() {
                     return Err(BookKeepError::BalanceAssertionFailure {
                         account_span: posting.account.span(),
                         balance_span: balance_constraints.span(),

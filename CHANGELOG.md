@@ -23,11 +23,20 @@
 * `okane-core` no longer depends on bounded-static: its types don't implement
   `ToBoundedStatic` / `IntoBoundedStatic` anymore. `PrettyDecimal` comes from pretty_decimal 0.4
   (was 0.3).
+* `okane-core` `Amount` never holds a zero value: a commodity summing, rounding or multiplying
+  to zero is dropped. `register` running totals no longer list `0 USD` for every commodity
+  seen so far, and balances converted to zero print `0`. A single-commodity expression keeps its
+  commodity even when zero, as the new `Evaluated::Single`, so `= 0 USD` and `= (10 USD - 10 USD)`
+  still assert only USD. Breaking: `Amount::is_absolute_zero` and `Amount::remove_zero_entries`
+  are removed; use `Amount::is_zero`.
 
 ### Fixed
 
 * `commodity` directive now fails when its `format` uses a different commodity or none
   ([#234](https://github.com/xkikeg/okane/issues/234)).
+* A transaction where one commodity sums (or rounds) to zero and another is left over, such as
+  `10 USD`, `-10 USD`, `5 EUR`, now fails as unbalanced instead of panicking with division by
+  zero.
 
 ## [0.22.0] - 2026-12-07
 

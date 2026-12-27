@@ -1,0 +1,10 @@
+; Example of Ledger with one commodity rounded into zero,
+; and the other commodity left over.
+
+commodity USD
+    format 1,000.00 USD
+
+2024/01/20 * Shop
+    Assets:Bank                                  -1.00 USD
+    Expenses:Food                                1.001 USD
+    Expenses:Food                                   -5 EUR

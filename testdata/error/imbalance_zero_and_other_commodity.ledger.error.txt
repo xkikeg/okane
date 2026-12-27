@@ -1,0 +1,8 @@
+error: transaction cannot have unbalanced postings: 5 EUR
+ --> okane/testdata/error/imbalance_zero_and_other_commodity.ledger:4:1
+  |
+4 | / 2024/01/20 * Shop
+5 | |     Assets:Bank                                 -10 USD
+6 | |     Expenses:Food                                10 USD
+7 | |     Expenses:Food                                 5 EUR
+  | |________________________________________________________^ error occured

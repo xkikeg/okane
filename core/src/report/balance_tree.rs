@@ -116,7 +116,6 @@ fn accumulate<'ctx>(
         children.push(child_range);
     }
     let cover = NodeRange::cover(i, &children)?;
-    total.remove_zero_entries();
     values[i].subtree_amount = total.clone();
     values[i].children = children;
     values[i].range = cover;

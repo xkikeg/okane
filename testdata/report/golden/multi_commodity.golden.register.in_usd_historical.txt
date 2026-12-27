@@ -1,5 +1,5 @@
-2024-01-26 Rate Equity:Initial 0 USD 0 USD
-2024-01-26 Rate Equity:Initial 0 USD 0 USD
+2024-01-26 Rate Equity:Initial 0 0
+2024-01-26 Rate Equity:Initial 0 0
 2024-01-26 Initial with deduced amount Assets:Banks:あおによし 639.67248768630461203863622000 USD 639.67248768630461203863622000 USD
 2024-01-26 Initial with deduced amount Assets:Banks:Swiss Bank 55117.379901490436896309089895 USD 55757.052389176741508347726115 USD
 2024-01-26 Initial with deduced amount Assets:Brokers:US Broker 1000.00 USD 56757.052389176741508347726115 USD

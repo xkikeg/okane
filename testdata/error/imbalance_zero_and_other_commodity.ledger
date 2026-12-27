@@ -1,0 +1,7 @@
+; Example of Ledger with one commodity summed up to zero,
+; and the other commodity left over.
+
+2024/01/20 * Shop
+    Assets:Bank                                 -10 USD
+    Expenses:Food                                10 USD
+    Expenses:Food                                 5 EUR
