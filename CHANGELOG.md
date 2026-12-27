@@ -74,6 +74,8 @@
   the including file, now fails with an error instead of crashing with stack overflow. Including
   the same file twice from different files still works. The error is the new
   `load::LoadError::IncludeCycle` in `okane-core`.
+* A transaction with two commodities of the same sign, such as `10 USD` and `10 EUR`, now fails as
+  unbalanced. It used to be accepted, recording `10 USD = 10 EUR` as an exchange rate.
 
 ## [0.22.0] - 2026-12-07
 
