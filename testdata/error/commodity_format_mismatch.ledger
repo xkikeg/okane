@@ -1,0 +1,4 @@
+; Commodity directive with the format of the different commodity.
+
+commodity Foo
+    format 100.00 Bar
