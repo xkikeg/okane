@@ -1099,11 +1099,9 @@ mod tests {
     fn total_row_sums_every_account_in_both_modes() {
         let arena = Bump::new();
         let (_ctx, mut view) = tree_view(&arena, TREE_LEDGER);
-        let mut sum: Amount<'_> = view.rows[1..]
+        let sum: Amount<'_> = view.rows[1..]
             .iter()
             .fold(Amount::zero(), |acc, row| acc + row.amount.clone());
-        // The tree drops commodities that net out; the plain sum keeps them.
-        sum.remove_zero_entries();
 
         for mode in [DisplayMode::Flat, DisplayMode::Tree] {
             if view.mode != mode {

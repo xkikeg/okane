@@ -13,7 +13,13 @@ use super::{Amount, PostingAmount, SingleAmount, error::EvalError};
 /// Currently this is number without unit, or amount with commodities.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Evaluated<'ctx> {
+    /// Number without commodity.
     Number(Decimal),
+    /// Amount of one commodity, which keeps its commodity even when zero.
+    /// `0 USD` (zero in USD) is different from `0` (no commodity at all),
+    /// for example in balance assertion.
+    Single(SingleAmount<'ctx>),
+    /// Amount mixing commodities. Commodities summed up to zero are dropped.
     Commodities(Amount<'ctx>),
 }
 
@@ -21,8 +27,13 @@ impl<'ctx> TryFrom<Evaluated<'ctx>> for SingleAmount<'ctx> {
     type Error = EvalError<'ctx>;
 
     fn try_from(value: Evaluated<'ctx>) -> Result<Self, Self::Error> {
-        let amount: Amount<'ctx> = value.try_into()?;
-        amount.try_into()
+        match value {
+            Evaluated::Single(x) => Ok(x),
+            _ => {
+                let amount: Amount<'ctx> = value.try_into()?;
+                amount.try_into()
+            }
+        }
     }
 }
 
@@ -30,8 +41,13 @@ impl<'ctx> TryFrom<Evaluated<'ctx>> for PostingAmount<'ctx> {
     type Error = EvalError<'ctx>;
 
     fn try_from(value: Evaluated<'ctx>) -> Result<Self, Self::Error> {
-        let amount: Amount<'ctx> = value.try_into()?;
-        amount.try_into()
+        match value {
+            Evaluated::Single(x) => Ok(PostingAmount::Single(x)),
+            _ => {
+                let amount: Amount<'ctx> = value.try_into()?;
+                amount.try_into()
+            }
+        }
     }
 }
 
@@ -41,6 +57,7 @@ impl<'ctx> TryFrom<Evaluated<'ctx>> for Amount<'ctx> {
     fn try_from(value: Evaluated<'ctx>) -> Result<Self, Self::Error> {
         match value {
             Evaluated::Commodities(x) => Ok(x),
+            Evaluated::Single(x) => Ok(x.into()),
             Evaluated::Number(x) if x.is_zero() => Ok(Self::default()),
             _ => Err(EvalError::AmountRequired),
         }
@@ -50,6 +67,12 @@ impl<'ctx> TryFrom<Evaluated<'ctx>> for Amount<'ctx> {
 impl From<Decimal> for Evaluated<'_> {
     fn from(value: Decimal) -> Self {
         Evaluated::Number(value)
+    }
+}
+
+impl<'ctx> From<SingleAmount<'ctx>> for Evaluated<'ctx> {
+    fn from(value: SingleAmount<'ctx>) -> Self {
+        Evaluated::Single(value)
     }
 }
 
@@ -70,7 +93,7 @@ impl<'ctx> Evaluated<'ctx> {
             return amount.value.value.into();
         }
         let commodity = ctx.commodities.ensure(&amount.commodity);
-        Amount::from_value(commodity, amount.value.into()).into()
+        SingleAmount::from_value(commodity, amount.value.into()).into()
     }
 
     /// Creates [`Evaluated`] from [`expr::Amount`],
@@ -87,13 +110,14 @@ impl<'ctx> Evaluated<'ctx> {
                 amount.commodity.clone().into_owned(),
             ))
         })?;
-        Ok(Amount::from_value(commodity, amount.value.into()).into())
+        Ok(SingleAmount::from_value(commodity, amount.value.into()).into())
     }
 
     /// Returns if the amount is zero.
     pub fn is_zero(&self) -> bool {
         match self {
             Evaluated::Number(x) => x.is_zero(),
+            Evaluated::Single(y) => y.value.is_zero(),
             Evaluated::Commodities(y) => y.is_zero(),
         }
     }
@@ -102,6 +126,7 @@ impl<'ctx> Evaluated<'ctx> {
     pub fn negate(self) -> Self {
         match self {
             Evaluated::Number(x) => Evaluated::Number(-x),
+            Evaluated::Single(x) => Evaluated::Single(-x),
             Evaluated::Commodities(x) => Evaluated::Commodities(x.negate()),
         }
     }
@@ -113,10 +138,17 @@ impl<'ctx> Evaluated<'ctx> {
     pub fn check_add(self, rhs: Self) -> Result<Self, EvalError<'ctx>> {
         match (self, rhs) {
             (Evaluated::Number(l), Evaluated::Number(r)) => Ok(Evaluated::Number(l + r)),
-            (Evaluated::Commodities(l), Evaluated::Commodities(r)) => {
+            (Evaluated::Single(l), Evaluated::Single(r)) if l.commodity == r.commodity => {
+                l.check_add(r).map(Evaluated::Single)
+            }
+            (Evaluated::Number(_), _) | (_, Evaluated::Number(_)) => {
+                Err(EvalError::UnmatchingOperation)
+            }
+            (l, r) => {
+                let l: Amount<'ctx> = l.try_into()?;
+                let r: Amount<'ctx> = r.try_into()?;
                 Ok(Evaluated::Commodities(l + r))
             }
-            _ => Err(EvalError::UnmatchingOperation),
         }
     }
 
@@ -126,11 +158,18 @@ impl<'ctx> Evaluated<'ctx> {
     /// * commodities - commodities
     pub fn check_sub(self, rhs: Self) -> Result<Self, EvalError<'ctx>> {
         match (self, rhs) {
-            (Evaluated::Number(l), Evaluated::Number(r)) => Ok(Evaluated::Number(l - r)),
-            (Evaluated::Commodities(l), Evaluated::Commodities(r)) => {
+            // negating a number is cheap.
+            (l, Evaluated::Number(r)) => l.check_add(Evaluated::Number(-r)),
+            (Evaluated::Number(_), _) => Err(EvalError::UnmatchingOperation),
+            (Evaluated::Single(l), Evaluated::Single(r)) if l.commodity == r.commodity => {
+                l.check_sub(r).map(Evaluated::Single)
+            }
+            // subtract directly, as negating Amount costs O(commodities).
+            (l, r) => {
+                let l: Amount<'ctx> = l.try_into()?;
+                let r: Amount<'ctx> = r.try_into()?;
                 Ok(Evaluated::Commodities(l - r))
             }
-            _ => Err(EvalError::UnmatchingOperation),
         }
     }
 
@@ -142,8 +181,12 @@ impl<'ctx> Evaluated<'ctx> {
     pub fn check_mul(self, rhs: Self) -> Result<Self, EvalError<'ctx>> {
         match (self, rhs) {
             (Evaluated::Number(x), Evaluated::Number(y)) => Ok(Evaluated::Number(x * y)),
-            (Evaluated::Commodities(x), Evaluated::Number(y)) => Ok(Evaluated::Commodities(x * y)),
-            (Evaluated::Number(x), Evaluated::Commodities(y)) => Ok(Evaluated::Commodities(y * x)),
+            (Evaluated::Single(x), Evaluated::Number(y))
+            | (Evaluated::Number(y), Evaluated::Single(x)) => Ok(Evaluated::Single(x * y)),
+            (Evaluated::Commodities(x), Evaluated::Number(y))
+            | (Evaluated::Number(y), Evaluated::Commodities(x)) => {
+                Ok(Evaluated::Commodities(x * y))
+            }
             _ => Err(EvalError::UnmatchingOperation),
         }
     }
@@ -157,13 +200,15 @@ impl<'ctx> Evaluated<'ctx> {
         match (self, rhs) {
             (_, rhs) if rhs.is_zero() => Err(EvalError::DivideByZero),
             (Evaluated::Number(x), Evaluated::Number(y)) => Ok(Evaluated::Number(x / y)),
+            (Evaluated::Single(x), Evaluated::Number(y)) => x.check_div(y).map(Evaluated::Single),
             (Evaluated::Commodities(x), Evaluated::Number(y)) => {
                 x.check_div(y).map(Evaluated::Commodities)
             }
-            (Evaluated::Number(x), Evaluated::Commodities(y)) => {
+            (Evaluated::Number(x), y @ (Evaluated::Single(_) | Evaluated::Commodities(_))) => {
                 let y: SingleAmount = y.try_into()?;
-                let ret = SingleAmount::from_value(y.commodity, x).check_div(y.value)?;
-                Ok(Evaluated::Commodities(ret.into()))
+                SingleAmount::from_value(y.commodity, x)
+                    .check_div(y.value)
+                    .map(Evaluated::Single)
             }
             _ => Err(EvalError::UnmatchingOperation),
         }
@@ -184,6 +229,7 @@ impl Display for EvaluatedDisplay<'_, '_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.0 {
             Evaluated::Number(x) => x.fmt(f),
+            Evaluated::Single(x) => x.as_display(self.1).fmt(f),
             Evaluated::Commodities(x) => x.as_inline_display(self.1).fmt(f),
         }
     }
@@ -233,6 +279,12 @@ mod tests {
 
         assert_eq!(
             "0 USD",
+            Evaluated::from(SingleAmount::from_value(usd, dec!(0)))
+                .as_display(&ctx)
+                .to_string()
+        );
+        assert_eq!(
+            "0",
             Evaluated::from(Amount::from_value(usd, dec!(0)))
                 .as_display(&ctx)
                 .to_string()
@@ -327,6 +379,28 @@ mod tests {
         );
 
         assert_eq!(
+            Evaluated::from(SingleAmount::from_value(jpy, dec!(1000)))
+                .check_sub(Evaluated::from(SingleAmount::from_value(jpy, dec!(1000))))
+                .unwrap(),
+            Evaluated::from(SingleAmount::from_value(jpy, dec!(0)))
+        );
+        assert_eq!(
+            Evaluated::from(SingleAmount::from_value(jpy, dec!(1000)))
+                .check_sub(Evaluated::from(SingleAmount::from_value(usd, dec!(100))))
+                .unwrap(),
+            Evaluated::from(Amount::from_iter([(jpy, dec!(1000)), (usd, dec!(-100)),]))
+        );
+        assert_eq!(
+            Evaluated::from(SingleAmount::from_value(jpy, dec!(1000)))
+                .check_sub(Evaluated::from(Amount::from_iter([
+                    (jpy, dec!(1000)),
+                    (usd, dec!(100)),
+                ])))
+                .unwrap(),
+            Evaluated::from(Amount::from_value(usd, dec!(-100)))
+        );
+
+        assert_eq!(
             Evaluated::from(dec!(1))
                 .check_sub(Evaluated::from(Amount::from_value(jpy, dec!(1000))))
                 .unwrap_err(),
@@ -408,7 +482,7 @@ mod tests {
             Evaluated::from(dec!(-0.2))
                 .check_div(Evaluated::from(Amount::from_value(jpy, dec!(100))))
                 .unwrap(),
-            Evaluated::from(Amount::from_value(jpy, dec!(-0.002)))
+            Evaluated::from(SingleAmount::from_value(jpy, dec!(-0.002)))
         );
 
         // Division across the same currency could be supported,

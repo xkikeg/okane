@@ -1,4 +1,4 @@
 2024-02-03 explicit posting Expenses:Cash 10000 JPY 10000 JPY
-2024-02-03 explicit posting Assets:Banks:あおによし -10000 JPY 0 JPY
+2024-02-03 explicit posting Assets:Banks:あおによし -10000 JPY 0
 2024-02-15 deduce from amount Expenses:Cash 3000 JPY 3000 JPY
-2024-02-15 deduce from amount Assets:Banks:あおによし -3000 JPY 0 JPY
+2024-02-15 deduce from amount Assets:Banks:あおによし -3000 JPY 0

@@ -15,9 +15,12 @@ use crate::report::{
 use super::{PostingAmount, SingleAmount, error::EvalError};
 
 /// Amount with multiple commodities, or simple zero.
+///
+/// It never holds a zero value: a commodity summed up to zero is dropped.
+/// Use [`SingleAmount`] to keep `0 USD` distinct from `0`.
 #[derive(Debug, Default, PartialEq, Eq, Clone)]
 pub struct Amount<'ctx> {
-    // if values.len == zero, then it'll be completely zero.
+    // Invariant: no value is zero. if values.len == zero, then it'll be completely zero.
     // TODO: Consider optimizing for small number of commodities,
     // as most of the case it needs to be just a few elements.
     values: BTreeMap<CommodityTag<'ctx>, Decimal>,
@@ -113,12 +116,15 @@ impl<'ctx> Amount<'ctx> {
     }
 
     /// Creates an [`Amount`] with single value and commodity.
+    /// Returns zero if `amount` is zero.
     pub fn from_value(commodity: CommodityTag<'ctx>, amount: Decimal) -> Self {
         Self::zero() + SingleAmount::from_value(commodity, amount)
     }
 
     /// Creates an [`Amount`] from a set of values in [`BTreeMap`].
-    pub fn from_values(values: BTreeMap<CommodityTag<'ctx>, Decimal>) -> Self {
+    /// Zero values are dropped.
+    pub fn from_values(mut values: BTreeMap<CommodityTag<'ctx>, Decimal>) -> Self {
+        values.retain(|_, v| !v.is_zero());
         Self { values }
     }
 
@@ -145,22 +151,9 @@ impl<'ctx> Amount<'ctx> {
         }
     }
 
-    /// Returns `true` if this is 'non-commoditized zero', which is used to assert
-    /// the account balance is completely zero.
-    pub fn is_absolute_zero(&self) -> bool {
-        self.values.is_empty()
-    }
-
-    /// Returns `true` if this is zero, including zero commodities.
+    /// Returns `true` if this is zero.
     pub fn is_zero(&self) -> bool {
-        self.values.iter().all(|(_, v)| v.is_zero())
-    }
-
-    /// Removes zero values, useful when callers doesn't care zero value.
-    /// However, if caller must distinguish `0` and `0 commodity`,
-    /// caller must not use this method.
-    pub fn remove_zero_entries(&mut self) {
-        self.values.retain(|_, v| !v.is_zero());
+        self.values.is_empty()
     }
 
     /// Replace the amount of the particular commodity, and returns the previous amount for the commodity.
@@ -177,6 +170,26 @@ impl<'ctx> Amount<'ctx> {
         SingleAmount {
             value,
             commodity: amount.commodity,
+        }
+    }
+
+    /// Adds non-zero `value` to `commodity`, dropping the entry if it becomes zero.
+    #[inline]
+    fn add_part(&mut self, commodity: CommodityTag<'ctx>, value: Decimal) {
+        debug_assert!(
+            !value.is_zero(),
+            "add_part must be called with non-zero value"
+        );
+        match self.values.entry(commodity) {
+            btree_map::Entry::Vacant(e) => {
+                e.insert(value);
+            }
+            btree_map::Entry::Occupied(mut e) => {
+                *e.get_mut() += value;
+                if e.get().is_zero() {
+                    e.remove();
+                }
+            }
         }
     }
 
@@ -206,17 +219,19 @@ impl<'ctx> Amount<'ctx> {
 
     /// Rounds the Amount in-place with the given context provided precision.
     pub fn round_mut(&mut self, ctx: &ReportContext) {
+        let mut has_zero = false;
         for (k, v) in self.values.iter_mut() {
-            match ctx.commodities.scale(*k) {
-                None => (),
-                Some(dp) => {
-                    let updated = v.round_dp_with_strategy(
-                        dp,
-                        rust_decimal::RoundingStrategy::MidpointNearestEven,
-                    );
-                    *v = updated;
-                }
+            if let Some(dp) = ctx.commodities.scale(*k) {
+                *v = v.round_dp_with_strategy(
+                    dp,
+                    rust_decimal::RoundingStrategy::MidpointNearestEven,
+                );
+                has_zero |= v.is_zero();
             }
+        }
+        // values rounded into zero is rare.
+        if has_zero {
+            self.values.retain(|_, v| !v.is_zero());
         }
     }
 
@@ -233,8 +248,14 @@ impl<'ctx> Amount<'ctx> {
         if rhs.is_zero() {
             return Err(EvalError::DivideByZero);
         }
+        let mut underflow = false;
         for v in self.values.values_mut() {
             *v = v.checked_div(rhs).ok_or(EvalError::NumberOverflow)?;
+            underflow |= v.is_zero();
+        }
+        // tiny values may underflow into zero, which is rare.
+        if underflow {
+            self.values.retain(|_, v| !v.is_zero());
         }
         Ok(self)
     }
@@ -345,9 +366,7 @@ impl<'ctx> AddAssign<&'_ Amount<'ctx>> for Amount<'ctx> {
     #[inline]
     fn add_assign(&mut self, rhs: &Amount<'ctx>) {
         for (&c, &v2) in &rhs.values {
-            *self.values.entry(c).or_insert(Decimal::ZERO) += v2;
-            // we should retain the value even if zero,
-            // as (0 USD + 0 EUR) are different from 0 or (0 USD + 0 USD).
+            self.add_part(c, v2);
         }
     }
 }
@@ -369,8 +388,10 @@ impl<'ctx> Add<SingleAmount<'ctx>> for Amount<'ctx> {
 
 impl<'ctx> AddAssign<SingleAmount<'ctx>> for Amount<'ctx> {
     fn add_assign(&mut self, rhs: SingleAmount<'ctx>) {
-        let curr = self.values.entry(rhs.commodity).or_default();
-        *curr += rhs.value;
+        // unlike Amount, SingleAmount may be zero.
+        if !rhs.value.is_zero() {
+            self.add_part(rhs.commodity, rhs.value);
+        }
     }
 }
 
@@ -403,7 +424,7 @@ impl Sub for Amount<'_> {
 impl<'ctx> SubAssign<&'_ Amount<'ctx>> for Amount<'ctx> {
     fn sub_assign(&mut self, rhs: &Amount<'ctx>) {
         for (&c, &v2) in &rhs.values {
-            *self.values.entry(c).or_insert(Decimal::ZERO) -= v2;
+            self.add_part(c, -v2);
         }
     }
 }
@@ -425,8 +446,18 @@ impl Mul<Decimal> for Amount<'_> {
 
 impl MulAssign<Decimal> for Amount<'_> {
     fn mul_assign(&mut self, rhs: Decimal) {
-        for mut v in self.values.values_mut() {
-            v *= rhs;
+        if rhs.is_zero() {
+            self.values.clear();
+            return;
+        }
+        let mut underflow = false;
+        for v in self.values.values_mut() {
+            *v *= rhs;
+            underflow |= v.is_zero();
+        }
+        // tiny values may underflow into zero, which is rare.
+        if underflow {
+            self.values.retain(|_, v| !v.is_zero());
         }
     }
 }
@@ -477,32 +508,32 @@ mod tests {
         assert_eq!(amount.into_values(), btreemap! {jpy => dec!(11)});
 
         let amount = Amount::from_iter([(jpy, dec!(10)), (jpy, dec!(-10))]);
-        assert_eq!(amount.into_values(), btreemap! {jpy => dec!(0)});
+        assert_eq!(amount.into_values(), btreemap! {});
+
+        let amount = Amount::from_values(btreemap! {jpy => dec!(0), chf => dec!(1)});
+        assert_eq!(amount.into_values(), btreemap! {chf => dec!(1)});
     }
 
     #[test]
-    fn test_is_absolute_zero() {
+    fn test_zero_entries_dropped() {
         let arena = Bump::new();
         let mut ctx = ReportContext::new(&arena);
         let jpy = ctx.commodities.ensure("JPY");
         let usd = ctx.commodities.ensure("USD");
 
-        assert!(Amount::default().is_absolute_zero());
-        assert!(!Amount::from_value(jpy, dec!(0)).is_absolute_zero());
-
-        let mut amount = Amount::from_iter([(jpy, dec!(0)), (usd, dec!(0))]);
-        assert!(
-            !amount.is_absolute_zero(),
-            "{}",
-            amount.as_inline_display(&ctx)
+        assert_eq!(Amount::from_value(jpy, dec!(0)).into_values(), btreemap! {});
+        assert_eq!(
+            Amount::from_iter([(jpy, dec!(0)), (usd, dec!(0))]).into_values(),
+            btreemap! {}
         );
 
-        amount.remove_zero_entries();
-        assert!(
-            amount.is_absolute_zero(),
-            "{}",
-            amount.as_inline_display(&ctx)
-        );
+        let mut amount = Amount::from_iter([(jpy, dec!(100)), (usd, dec!(5))]);
+        amount -= Amount::from_value(jpy, dec!(100));
+        assert_eq!(amount.into_values(), btreemap! {usd => dec!(5)});
+
+        let mut amount = Amount::from_value(usd, dec!(5));
+        amount += SingleAmount::from_value(usd, dec!(-5));
+        assert_eq!("0", amount.as_inline_display(&ctx).to_string());
     }
 
     #[test]
@@ -563,7 +594,7 @@ mod tests {
                 (jpy, dec!(123.00)),
                 (usd, dec!(456.0)),
                 (eur, dec!(7.89)),
-                (chf, dec!(0)), // 0 CHF retained
+                // 0 CHF dropped
             ]),
             Amount::from_value(jpy, dec!(123.45))
                 + Amount::from_value(jpy, dec!(-0.45))
@@ -575,7 +606,7 @@ mod tests {
         );
 
         assert_eq!(
-            Amount::from_iter([(jpy, dec!(0)), (usd, dec!(0)), (chf, dec!(0))]),
+            Amount::zero(),
             Amount::from_iter([(jpy, dec!(1)), (usd, dec!(2)), (chf, dec!(3))])
                 + Amount::from_iter([(jpy, dec!(-1)), (usd, dec!(-2)), (chf, dec!(-3))])
         );
@@ -589,7 +620,7 @@ mod tests {
         let usd = ctx.commodities.ensure("USD");
 
         let amount = Amount::zero() + SingleAmount::from_value(usd, dec!(0));
-        assert_eq!(amount, Amount::from_value(usd, dec!(0)));
+        assert_eq!(amount, Amount::zero());
 
         assert_eq!(
             Amount::zero() + SingleAmount::from_value(jpy, dec!(1)),
@@ -618,12 +649,7 @@ mod tests {
             Amount::from_value(jpy, dec!(-1)),
         );
         assert_eq!(
-            Amount::from_iter([
-                (jpy, dec!(12345)),
-                (eur, dec!(-200)),
-                (chf, dec!(13.3)),
-                (usd, dec!(0))
-            ]),
+            Amount::from_iter([(jpy, dec!(12345)), (eur, dec!(-200)), (chf, dec!(13.3)),]),
             Amount::from_iter([(jpy, dec!(12345)), (usd, dec!(56.78))])
                 - Amount::from_iter([(usd, dec!(56.780)), (eur, dec!(200)), (chf, dec!(-13.3)),]),
         );
@@ -652,7 +678,7 @@ mod tests {
         assert_eq!(Amount::zero() * dec!(5), Amount::zero());
         assert_eq!(
             Amount::from_value(jpy, dec!(1)) * Decimal::ZERO,
-            Amount::from_value(jpy, dec!(0)),
+            Amount::zero(),
         );
         assert_eq!(
             Amount::from_value(jpy, dec!(123)) * dec!(3),
@@ -663,10 +689,7 @@ mod tests {
                 * dec!(-0.5),
             Amount::from_iter([(jpy, dec!(-5040.5)), (eur, dec!(-100.0)), (chf, dec!(6.65))]),
         );
-        assert_eq!(
-            Amount::from_value(jpy, eps()) * eps(),
-            Amount::from_value(jpy, dec!(0))
-        );
+        assert_eq!(Amount::from_value(jpy, eps()) * eps(), Amount::zero());
     }
 
     #[test]
@@ -701,7 +724,7 @@ mod tests {
             Amount::from_value(jpy, eps())
                 .check_div(Decimal::MAX)
                 .unwrap(),
-            Amount::from_value(jpy, dec!(0))
+            Amount::zero()
         );
 
         assert_eq!(
@@ -747,6 +770,12 @@ mod tests {
                 (chf, dec!(6.6665))
             ])
             .round(&ctx),
+        );
+
+        // rounded into zero is dropped.
+        assert_eq!(
+            Amount::from_value(eur, dec!(10)),
+            Amount::from_iter([(eur, dec!(10)), (chf, dec!(0.0004))]).round(&ctx),
         );
     }
 
