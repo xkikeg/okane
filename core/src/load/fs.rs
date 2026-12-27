@@ -18,8 +18,14 @@ pub trait FileSystem: FileSystemImpl {}
 /// Actual interface of [`FileSystem`].
 /// It isn't exported from [`super`], so that it's not a part of the public API.
 pub trait FileSystemImpl {
+    /// Identity of a file: two IDs are equal if and only if they are of the same file.
+    type FileId: Eq;
+
     /// canonicalize the given path.
     fn canonicalize_path<'a>(path: &'a Path) -> Cow<'a, Path>;
+
+    /// Returns the identity of the file at the given path.
+    fn file_id(&self, path: &Path) -> Result<Self::FileId, std::io::Error>;
 
     /// Load the given path and returns it as UTF-8 String.
     fn file_content_utf8<P: AsRef<Path>>(&self, path: P) -> Result<String, std::io::Error>;
@@ -32,9 +38,16 @@ pub trait FileSystemImpl {
 /// [FileSystem] to regularly reads the files recursively in the local files.
 pub struct ProdFileSystem;
 
+/// Identity of a file in [`ProdFileSystem`].
+/// It keeps the file open, so that the identity won't be reused by another file.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ProdFileId(same_file::Handle);
+
 impl FileSystem for ProdFileSystem {}
 
 impl FileSystemImpl for ProdFileSystem {
+    type FileId = ProdFileId;
+
     fn canonicalize_path<'a>(path: &'a Path) -> Cow<'a, Path> {
         dunce::canonicalize(path)
             .map(|x| {
@@ -52,6 +65,10 @@ impl FileSystemImpl for ProdFileSystem {
                 );
                 path.into()
             })
+    }
+
+    fn file_id(&self, path: &Path) -> Result<Self::FileId, std::io::Error> {
+        same_file::Handle::from_path(path).map(ProdFileId)
     }
 
     fn file_content_utf8<P: AsRef<Path>>(&self, path: P) -> Result<String, std::io::Error> {
@@ -86,6 +103,8 @@ impl From<HashMap<PathBuf, Vec<u8>>> for FakeFileSystem {
 impl FileSystem for FakeFileSystem {}
 
 impl FileSystemImpl for FakeFileSystem {
+    type FileId = PathBuf;
+
     fn canonicalize_path<'a>(path: &'a Path) -> Cow<'a, Path> {
         let mut components = Vec::new();
         for pc in path.components() {
@@ -107,6 +126,10 @@ impl FileSystemImpl for FakeFileSystem {
             }
         }
         Cow::Owned(components.join("/").into())
+    }
+
+    fn file_id(&self, path: &Path) -> Result<Self::FileId, std::io::Error> {
+        Ok(Self::canonicalize_path(path).into_owned())
     }
 
     fn file_content_utf8<P: AsRef<Path>>(&self, path: P) -> Result<String, std::io::Error> {

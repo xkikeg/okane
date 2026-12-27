@@ -23,6 +23,7 @@ log.workspace = true
 pretty_decimal.workspace = true
 regex.workspace = true
 rust_decimal.workspace = true
+same-file = "1.0.6"
 strum.workspace = true
 thiserror.workspace = true
 unicode-width = "0.2"
@@ -40,6 +41,7 @@ okane-golden.workspace = true
 pretty_assertions.workspace = true
 rstest.workspace = true
 rust_decimal_macros.workspace = true
+tempfile = "3.27.0"
 
 # Gungraun runs on Valgrind, which only supports Linux among our CI targets.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

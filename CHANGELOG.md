@@ -63,6 +63,10 @@
 * An invalid line in an `account` or `commodity` directive, such as `alais Foo` or `format foo`, now
   fails with an error telling what is wrong, instead of "invalid no matching syntax".
 * A Ledger file ending with a transaction without a newline at the end of the file is now accepted.
+* A file that includes itself, directly or via other files, such as `include *.ledger` matching
+  the including file, now fails with an error instead of crashing with stack overflow. Including
+  the same file twice from different files still works. Breaking: `okane-core` `load::FileSystem`
+  now requires the `FileId` associated type and `file_id()`.
 
 ## [0.22.0] - 2026-12-07
 

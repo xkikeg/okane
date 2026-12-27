@@ -33,6 +33,8 @@ pub enum LoadError {
     InvalidIncludeGlob(#[from] glob::PatternError),
     #[error("failed to match glob pattern")]
     GlobFailure(#[from] glob::GlobError),
+    #[error("file {0} includes itself, directly or via other files")]
+    IncludeCycle(PathBuf),
 }
 
 /// Loader is an object to keep loading a given file and may recusrively load them as `repr::LedgerEntry`,
@@ -90,13 +92,16 @@ impl<F: FileSystem> Loader<F> {
         Deco: syntax::decoration::Decoration,
     {
         let popts = parse::ParseOptions::default().with_error_style(self.error_style.clone());
-        self.load_impl(&popts, &self.source, &mut callback)
+        self.load_impl(&popts, &self.source, &mut Vec::new(), &mut callback)
     }
 
     fn load_impl<T, E, Deco>(
         &self,
         parse_options: &parse::ParseOptions,
         path: &Path,
+        // files currently being loaded, to detect include cycle.
+        // Including the same file twice from different files is not a cycle.
+        loading: &mut Vec<F::FileId>,
         callback: &mut T,
     ) -> Result<(), E>
     where
@@ -105,6 +110,21 @@ impl<F: FileSystem> Loader<F> {
         Deco: syntax::decoration::Decoration,
     {
         let path: Cow<'_, Path> = F::canonicalize_path(path);
+        let file_id = || {
+            self.filesystem
+                .file_id(&path)
+                .map_err(|err| LoadError::IO(err, path.clone().into_owned()))
+        };
+        // The root file can't be a cycle by itself, so its ID is taken only when it has `include`.
+        // Otherwise a root file which can be opened only once, such as a named pipe, would hang.
+        let mut current_id = None;
+        if !loading.is_empty() {
+            let id = file_id()?;
+            if loading.contains(&id) {
+                return Err(LoadError::IncludeCycle(path.into_owned()).into());
+            }
+            current_id = Some(id);
+        }
         let content = self
             .filesystem
             .file_content_utf8(&path)
@@ -138,9 +158,14 @@ impl<F: FileSystem> Loader<F> {
                     }
                     log::debug!("glob {} hit {} files", target, paths.len());
                     paths.sort_unstable();
+                    loading.push(match current_id.take() {
+                        Some(id) => id,
+                        None => file_id()?,
+                    });
                     for path in &paths {
-                        self.load_impl(parse_options, path, callback)?;
+                        self.load_impl(parse_options, path, loading, callback)?;
                     }
+                    current_id = loading.pop();
                     Ok(())
                 }
                 _ => callback(&path, &ctx, &entry),
@@ -154,7 +179,7 @@ impl<F: FileSystem> Loader<F> {
 mod tests {
     use super::*;
 
-    use std::{borrow::Borrow, path::Path, vec::Vec};
+    use std::{borrow::Borrow, collections::HashMap, path::Path, vec::Vec};
 
     use indoc::indoc;
     use maplit::hashmap;
@@ -341,6 +366,94 @@ mod tests {
             &want,
         )
         .expect("parse failed");
+    }
+
+    fn load_fake(files: HashMap<PathBuf, Vec<u8>>) -> Result<usize, LoadError> {
+        let mut count = 0;
+        Loader::new(
+            PathBuf::from("path/to/root.ledger"),
+            FakeFileSystem::from(files),
+        )
+        .load(|_path, _ctx, _entry: &syntax::plain::LedgerEntry| {
+            count += 1;
+            Ok::<(), LoadError>(())
+        })?;
+        Ok(count)
+    }
+
+    #[test]
+    fn load_fails_on_self_include_glob() {
+        let fake = hashmap! {
+            PathBuf::from("path/to/root.ledger") => indoc! {"
+                include *.ledger
+            "}.as_bytes().to_vec(),
+            PathBuf::from("path/to/child.ledger") => "".as_bytes().to_vec(),
+        };
+
+        let got = load_fake(fake).expect_err("must fail");
+
+        assert!(
+            matches!(&got, LoadError::IncludeCycle(p) if p == Path::new("path/to/root.ledger")),
+            "unexpected error: {got:?}"
+        );
+    }
+
+    #[test]
+    fn load_fails_on_indirect_include_cycle() {
+        let fake = hashmap! {
+            PathBuf::from("path/to/root.ledger") => indoc! {"
+                include child.ledger
+            "}.as_bytes().to_vec(),
+            PathBuf::from("path/to/child.ledger") => indoc! {"
+                include root.ledger
+            "}.as_bytes().to_vec(),
+        };
+
+        let got = load_fake(fake).expect_err("must fail");
+
+        assert!(
+            matches!(&got, LoadError::IncludeCycle(p) if p == Path::new("path/to/root.ledger")),
+            "unexpected error: {got:?}"
+        );
+    }
+
+    #[test]
+    fn load_fails_on_include_cycle_via_hard_link() {
+        let dir = tempfile::tempdir().expect("tempdir must be created");
+        let root = dir.path().join("root.ledger");
+        let link = dir.path().join("link.ledger");
+        std::fs::write(&root, "include link.ledger\n").expect("write must succeed");
+        std::fs::hard_link(&root, &link).expect("hard link must be created");
+
+        let got = new_loader(root)
+            .load(|_path, _ctx, _entry: &syntax::plain::LedgerEntry| Ok::<(), LoadError>(()))
+            .expect_err("must fail");
+
+        assert!(
+            matches!(&got, LoadError::IncludeCycle(p) if p.ends_with("link.ledger")),
+            "unexpected error: {got:?}"
+        );
+    }
+
+    #[test]
+    fn load_allows_same_file_included_twice() {
+        let fake = hashmap! {
+            PathBuf::from("path/to/root.ledger") => indoc! {"
+                include a.ledger
+                include b.ledger
+            "}.as_bytes().to_vec(),
+            PathBuf::from("path/to/a.ledger") => indoc! {"
+                include common.ledger
+            "}.as_bytes().to_vec(),
+            PathBuf::from("path/to/b.ledger") => indoc! {"
+                include common.ledger
+            "}.as_bytes().to_vec(),
+            PathBuf::from("path/to/common.ledger") => indoc! {"
+                ; comment
+            "}.as_bytes().to_vec(),
+        };
+
+        assert_eq!(2, load_fake(fake).expect("must succeed"));
     }
 
     #[test]
