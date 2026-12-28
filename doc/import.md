@@ -192,6 +192,9 @@ The following attributes can be specified.
 * `fields`: describes the meaning of the columns of a CSV file. See below.
 * `skip.head`: the number of lines skipped at the head of the file, before the header
   row is read. CSV only.
+* `has_header`: whether the file has a header row, `true` by default. With `false` the
+  first row (after `skip.head`) is read as a transaction, and `fields` must refer to
+  columns by number, not by label. CSV only.
 * `row_order`: `old_to_new` (the default) or `new_to_old`. With `new_to_old` the emitted
   transactions are reversed so that the output is in chronological order.
 
@@ -199,8 +202,9 @@ The following attributes can be specified.
 
 Each key below is given either a number, a string, or a template. A number is treated as
 a 1-origin column index; a string selects the column by matching the value in the first
-row of the CSV, which is treated as the header. A hash of the form
-`{template: "..."}` builds the value out of other fields (see the next section).
+row of the CSV, which is treated as the header, so it can't be used with
+`has_header: false`. A hash of the form `{template: "..."}` builds the value out of other
+fields (see the next section).
 
 Either `amount`, or the `credit`/`debit` pair, must be set; `date` and `payee` are always
 required.

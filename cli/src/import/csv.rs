@@ -50,11 +50,17 @@ pub fn import<R: std::io::Read>(
         log::info!("skipped {}-th line: {}", i + 1, skipped.as_str().trim_end());
         line_count += 1;
     }
+    let has_header = config.format.has_header.unwrap_or(true);
+    rb.has_headers(has_header);
     let mut rdr = rb.from_reader(br);
-    let header = rdr.headers().into_import_err(
-        ImportErrorKind::SourceFileReadFailed,
-        "failed to read CSV header",
-    )?;
+    let header = if has_header {
+        Some(rdr.headers().into_import_err(
+            ImportErrorKind::SourceFileReadFailed,
+            "failed to read CSV header",
+        )?)
+    } else {
+        None
+    };
     let resolver = field::FieldResolver::try_new(&config.format.fields, header)?;
     let extractor = extract::Extractor::from_config(record::CsvFormat, config)?;
     let default_conversion: &config::CommodityConversionSpec = &config.commodity.conversion;
@@ -257,6 +263,7 @@ mod tests {
     use indoc::indoc;
     use maplit::hashmap;
     use one_based::OneBasedU32;
+    use rstest::rstest;
 
     use config::FieldPos;
 
@@ -330,6 +337,7 @@ mod tests {
                     },
                     delimiter: "".to_string(),
                     skip: None,
+                    has_header: None,
                     row_order: None,
                 },
                 ..empty_config()
@@ -339,5 +347,66 @@ mod tests {
 
         assert_eq!(ImportErrorKind::InvalidSource, got_err.error_kind());
         assert!(got_err.message().contains("csv record length too short"));
+    }
+
+    /// Config with date, payee, amount columns specified by index.
+    fn indexed_config(has_header: Option<bool>, skip_head: i32) -> config::Config {
+        config::Config {
+            format: config::FormatSpec {
+                date: "%Y/%m/%d".to_string(),
+                fields: hashmap! {
+                    FieldKey::Date => FieldPos::Index(OneBasedU32::from_one_based(1).unwrap()),
+                    FieldKey::Payee => FieldPos::Index(OneBasedU32::from_one_based(2).unwrap()),
+                    FieldKey::Amount => FieldPos::Index(OneBasedU32::from_one_based(3).unwrap()),
+                },
+                skip: Some(config::SkipSpec { head: skip_head }),
+                has_header,
+                ..config::FormatSpec::default()
+            },
+            ..empty_config()
+        }
+    }
+
+    #[rstest]
+    #[case::default(None, 0, 1)]
+    #[case::with_header(Some(true), 0, 1)]
+    #[case::without_header(Some(false), 0, 2)]
+    #[case::without_header_skip_head(Some(false), 1, 1)]
+    fn import_respects_has_header(
+        #[case] has_header: Option<bool>,
+        #[case] skip_head: i32,
+        #[case] want_len: usize,
+    ) {
+        let input = indoc! {"
+            2025/01/02,foo,10
+            2025/01/03,bar,20
+        "};
+
+        let got = import(input.as_bytes(), "", &indexed_config(has_header, skip_head)).unwrap();
+
+        assert_eq!(want_len, got.len());
+    }
+
+    #[test]
+    fn import_succeeds_on_empty_input_without_header() {
+        let got = import("".as_bytes(), "", &indexed_config(Some(false), 0)).unwrap();
+
+        assert!(got.is_empty(), "want no transactions, got {got:?}");
+    }
+
+    #[test]
+    fn import_error_has_line_number_without_header() {
+        let input = indoc! {"
+            skipped
+            wrong date,foo,10
+        "};
+
+        let got_err = import(input.as_bytes(), "", &indexed_config(Some(false), 1)).unwrap_err();
+
+        assert_eq!(ImportErrorKind::InvalidSource, got_err.error_kind());
+        assert!(
+            got_err.to_string().contains("csv import failed at line 2"),
+            "unexpected error: {got_err}"
+        );
     }
 }
