@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798402255134,
+  "lastUpdate": 1798452273538,
   "repoUrl": "https://github.com/xkikeg/okane",
   "entries": {
     "Gungraun Benchmark": [
@@ -3376,6 +3376,95 @@ window.BENCHMARK_DATA = {
           {
             "name": "query_register::register/sort_date_cold",
             "value": 13636362,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_warm",
+            "value": 5078775,
+            "unit": "instructions"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "143864970+tsaianann@users.noreply.github.com",
+            "name": "tsaianann",
+            "username": "tsaianann"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2102f06b19622e651325e01c0a3d5de2f01c283a",
+          "message": "report: reject commodity format with a different commodity (#679)\n\n* report: reject commodity format with a different commodity\n\nFixes #234\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* report: reject commodity format without commodity\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T11:02:58+01:00",
+          "tree_id": "1ba1e2c76bfbf429c2404d2c6ac0e641e7a6d336",
+          "url": "https://github.com/xkikeg/okane/commit/2102f06b19622e651325e01c0a3d5de2f01c283a"
+        },
+        "date": 1798452271773,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "load_process::load_on_memory/small",
+            "value": 108445282,
+            "unit": "instructions"
+          },
+          {
+            "name": "load_process::process/small",
+            "value": 157824899,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical",
+            "value": 37535845,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical_pricedb",
+            "value": 35582898,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_up_to_date",
+            "value": 48424,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/date_range_middle20",
+            "value": 11153141,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/account_filter",
+            "value": 712975,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical",
+            "value": 28549646,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical_pricedb",
+            "value": 30801414,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/date_range_middle20",
+            "value": 1400112,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/default",
+            "value": 5078698,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_cold",
+            "value": 13636718,
             "unit": "instructions"
           },
           {
