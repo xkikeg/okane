@@ -235,4 +235,24 @@ mod tests {
         let err = got.unwrap_err();
         assert!(!err.to_string().is_empty());
     }
+
+    #[test]
+    fn parse_ledger_fails_on_lot_price_expression() {
+        let input = indoc! {"
+            2023/04/20 stock
+                Assets:Brokers      -10 FOOBAR {(1000.00/10 USD)} @ 110 USD
+                Assets:Banks      1,100 USD
+        "};
+        let got: Result<Vec<(ParsedContext, LedgerEntry)>, ParseError> =
+            parse_ledger(&ParseOptions::default(), input).collect();
+        let err = got.unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            indoc! {"
+            error: invalid lot price: expression is not supported yet, only bare amount is allowed
+              |
+            2 |     Assets:Brokers      -10 FOOBAR {(1000.00/10 USD)} @ 110 USD
+              |                                     ^"}
+        );
+    }
 }

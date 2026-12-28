@@ -17,6 +17,9 @@
   method of `Decorated`.
 * `okane-core` uses [jiff](https://crates.io/crates/jiff) instead of chrono, which is no longer
   maintained: dates are `jiff::civil::Date`, `PriceDBEntry::datetime` is `jiff::civil::DateTime`.
+* Lot price now takes a bare amount only, as Ledger does. An expression such as
+  `{(1000.00/10 USD)}` is now a parse error, as it is not supported yet
+  (https://github.com/xkikeg/okane/issues/143).
 * `import`: `date` formats in the import config, and Viseca statement dates, are read by
   `jiff::fmt::strtime`. A two-digit year (`%y`) is now 1969-2068, as POSIX specifies, where
   chrono read it as 1970-2069.
