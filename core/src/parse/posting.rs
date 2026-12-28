@@ -6,9 +6,10 @@ use winnow::{
     Parser,
     ascii::space0,
     combinator::{
-        alt, cond, delimited, eof, fail, opt, peek, preceded, repeat_till, terminated, trace,
+        alt, cond, cut_err, delimited, eof, fail, opt, peek, preceded, repeat_till, terminated,
+        trace,
     },
-    error::{AddContext, FromExternalError, ParserError, StrContext},
+    error::{AddContext, FromExternalError, ModalError, ParserError, StrContext},
     stream::{AsChar, Stream, StreamIsPartial},
     token::{literal, one_of, take_till},
 };
@@ -41,6 +42,7 @@ where
         + Clone,
     <Input as Stream>::Token: AsChar + Clone,
     E: ParserError<Input>
+        + ModalError
         + AddContext<Input, StrContext>
         + FromExternalError<Input, pretty_decimal::ParseError>
         + FromExternalError<Input, primitive::InvalidDate>,
@@ -135,6 +137,7 @@ where
         + std::clone::Clone,
     <Input as Stream>::Token: AsChar + Clone,
     E: ParserError<Input>
+        + ModalError
         + AddContext<Input, StrContext>
         + FromExternalError<Input, pretty_decimal::ParseError>
         + FromExternalError<Input, primitive::InvalidDate>,
@@ -164,6 +167,7 @@ where
         + Clone,
     <Input as Stream>::Token: AsChar + Clone,
     E: ParserError<Input>
+        + ModalError
         + AddContext<Input, StrContext>
         + FromExternalError<Input, pretty_decimal::ParseError>
         + FromExternalError<Input, primitive::InvalidDate>,
@@ -176,7 +180,12 @@ where
         match open {
             None => return Ok(lot),
             Some('{') if lot.price.is_none() => {
-                let amount = Deco::decorate_parser(lot_amount).parse_next(input)?;
+                // Needs cut_err, otherwise opt(posting_amount) discards the error.
+                let amount = Deco::decorate_parser(cut_err(lot_amount))
+                    .context(StrContext::Label(
+                        "lot price: expression is not supported yet, only bare amount is allowed",
+                    ))
+                    .parse_next(input)?;
                 lot.price = Some(amount);
             }
             Some('{') => {
@@ -213,6 +222,7 @@ where
     }
 }
 
+/// Parses the lot price, which must be a bare amount as in Ledger.
 fn lot_amount<'i, Input, E>(input: &mut Input) -> winnow::Result<syntax::Exchange<'i>, E>
 where
     Input: Stream<Token = char, Slice = &'i str>
@@ -226,7 +236,7 @@ where
     if is_total {
         delimited(
             (literal("{{"), space0),
-            expr::value_expr,
+            expr::amount.map(syntax::expr::ValueExpr::Amount),
             (space0, literal("}}")),
         )
         .parse_next(input)
@@ -234,7 +244,7 @@ where
     } else {
         delimited(
             (literal("{"), space0),
-            expr::value_expr,
+            expr::amount.map(syntax::expr::ValueExpr::Amount),
             (space0, literal("}")),
         )
         .parse_next(input)
@@ -274,13 +284,17 @@ where
 mod tests {
     use super::*;
 
+    use assert_matches::assert_matches;
     use indoc::indoc;
     use jiff::civil::date;
     use pretty_assertions::assert_eq;
     use pretty_decimal::PrettyDecimal;
     use rust_decimal_macros::dec;
     use syntax::plain;
-    use winnow::{LocatingSlice, error::ContextError};
+    use winnow::{
+        LocatingSlice,
+        error::{ContextError, ErrMode},
+    };
 
     use crate::{
         parse::testing::expect_parse_ok,
@@ -485,6 +499,75 @@ mod tests {
     }
 
     #[test]
+    fn lot_price_takes_bare_amount() {
+        for (input, value, commodity) in [
+            ("{1.2 USD}", dec!(1.2), "USD"),
+            ("{ -1.2 USD }", dec!(-1.2), "USD"),
+            ("{10}", dec!(10), ""),
+        ] {
+            let amount = || {
+                syntax::expr::ValueExpr::Amount(syntax::expr::Amount {
+                    value: PrettyDecimal::unformatted(value),
+                    commodity: commodity.into(),
+                })
+            };
+            assert_eq!(
+                expect_parse_ok(lot_amount, input),
+                ("", syntax::Exchange::Rate(amount())),
+                "{input}"
+            );
+            assert_eq!(
+                expect_parse_ok(lot_amount, &format!("{{{input}}}")),
+                ("", syntax::Exchange::Total(amount())),
+                "{{{input}}}"
+            );
+        }
+    }
+
+    #[test]
+    fn posting_rejects_expression_as_lot_price() {
+        for price in [
+            "{(1000.00/10 USD)}",
+            "{ (100 USD) }",
+            "{{(1000 USD + 1 USD)}}",
+            "{1000.00/10 USD}",
+            "{-(100 USD)}",
+        ] {
+            let input = format!(" Assets:Brokers    -10 FOOBAR {price} @ 110 USD\n");
+            let err = posting::<plain::Ident, _, ErrMode<ContextError>>
+                .parse_peek(LocatingSlice::new(input.as_str()))
+                .expect_err("should fail")
+                .into_inner()
+                .unwrap();
+            assert!(
+                err.to_string()
+                    .starts_with("invalid lot price: expression is not supported yet"),
+                "{price}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn posting_accepts_expression_except_lot_price() {
+        let input = " Assets    (2 * 5 OKANE) {100 USD} @ (220 / 2 USD) = (5 + 5 OKANE)\n";
+        let (remaining, got): (_, Posting) = expect_parse_ok(posting, input);
+        assert_eq!(remaining, "");
+        let amount = got.amount.unwrap();
+        assert_matches!(
+            amount.amount.as_undecorated(),
+            syntax::expr::ValueExpr::Paren(_)
+        );
+        assert_matches!(
+            amount.cost.unwrap().as_undecorated(),
+            syntax::Exchange::Rate(syntax::expr::ValueExpr::Paren(_))
+        );
+        assert_matches!(
+            got.balance.unwrap().as_undecorated(),
+            syntax::expr::ValueExpr::Paren(_)
+        );
+    }
+
+    #[test]
     fn lot_random_input() {
         let segment = [" {  200 JPY }", " [ 2022/09/01 ]", "  (note foobar)"];
         for i in 0..=2 {
@@ -493,7 +576,7 @@ mod tests {
                     let want_fail = i == j || j == k || i == k;
                     let input = format!("{}{}{}", segment[i], segment[j], segment[k]);
                     if want_fail {
-                        preceded(space0, lot::<plain::Ident, _, ContextError<_>>)
+                        preceded(space0, lot::<plain::Ident, _, ErrMode<ContextError>>)
                             .parse_peek(LocatingSlice::new(input.as_str()))
                             .expect_err("should fail");
                     } else {
