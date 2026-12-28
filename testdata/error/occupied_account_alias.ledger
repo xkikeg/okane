@@ -1,0 +1,10 @@
+; Account alias already used by the other account.
+
+account Expenses:Food
+    alias Food
+
+account Expenses:Grocery
+    note used only for groceries
+    alias Grocery
+    alias Food
+    ; this comment is not a part of the alias.

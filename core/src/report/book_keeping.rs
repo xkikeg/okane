@@ -48,9 +48,9 @@ pub enum BookKeepError {
         diff: String,
     },
     #[error("already registered account alias: {0}")]
-    InvalidAccountAlias(String),
+    InvalidAccountAlias(String, TrackedSpan),
     #[error("already registered commodity alias: {0}")]
-    InvalidCommodityAlias(String),
+    InvalidCommodityAlias(String, TrackedSpan),
     #[error("commodity {declared} cannot have format of the different commodity {format}")]
     CommodityFormatMismatch { declared: String, format: String },
     #[error("commodity {0} cannot have format without commodity")]
@@ -119,6 +119,16 @@ impl BookKeepError {
                         .label(msg.into_bump_str()),
                 ]
             }
+            BookKeepError::InvalidAccountAlias(_, alias) => vec![
+                AnnotationKind::Primary
+                    .span(parsed_span.resolve(alias))
+                    .label("already used as an account name or alias"),
+            ],
+            BookKeepError::InvalidCommodityAlias(_, alias) => vec![
+                AnnotationKind::Primary
+                    .span(parsed_span.resolve(alias))
+                    .label("already used as a commodity name or alias"),
+            ],
             BookKeepError::ZeroAmountWithExchange(exchange) => vec![
                 AnnotationKind::Primary
                     .span(parsed_span.resolve(exchange))

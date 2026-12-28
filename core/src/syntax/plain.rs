@@ -21,6 +21,10 @@ impl Decoration for Ident {
 
 pub type LedgerEntry<'i> = super::LedgerEntry<'i, Ident>;
 pub type LedgerStatement<'i> = super::LedgerStatement<'i, Ident>;
+pub type AccountDeclaration<'i> = super::AccountDeclaration<'i, Ident>;
+pub type AccountDetail<'i> = super::AccountDetail<'i, Ident>;
+pub type CommodityDeclaration<'i> = super::CommodityDeclaration<'i, Ident>;
+pub type CommodityDetail<'i> = super::CommodityDetail<'i, Ident>;
 pub type Transaction<'i> = super::Transaction<'i, Ident>;
 pub type Posting<'i> = super::Posting<'i, Ident>;
 pub type PostingAmount<'i> = super::PostingAmount<'i, Ident>;

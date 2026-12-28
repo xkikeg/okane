@@ -25,6 +25,10 @@ impl Decoration for Tracking {
 
 pub type LedgerEntry<'i> = super::LedgerEntry<'i, Tracking>;
 pub type LedgerStatement<'i> = super::LedgerStatement<'i, Tracking>;
+pub type AccountDeclaration<'i> = super::AccountDeclaration<'i, Tracking>;
+pub type AccountDetail<'i> = super::AccountDetail<'i, Tracking>;
+pub type CommodityDeclaration<'i> = super::CommodityDeclaration<'i, Tracking>;
+pub type CommodityDetail<'i> = super::CommodityDetail<'i, Tracking>;
 pub type Transaction<'i> = super::Transaction<'i, Tracking>;
 pub type Posting<'i> = super::Posting<'i, Tracking>;
 pub type PostingAmount<'i> = super::PostingAmount<'i, Tracking>;

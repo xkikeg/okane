@@ -29,7 +29,7 @@ pub use process::{ProcessOptions, process};
 pub use tags::{Tag, TagQuery, TagValue, tags};
 pub use transaction::{Posting, Transaction};
 
-use crate::{load, syntax::plain::LedgerStatement};
+use crate::{load, syntax::tracked::LedgerStatement};
 
 /// Returns all accounts for the given LedgerEntry.
 /// Returned accounts should be sorted as `str`.

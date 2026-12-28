@@ -18,6 +18,11 @@
   read them with `as_undecorated()`. `tracked::Tracked<T>` is now an alias of
   `Decorated<T, Tracking>`. The `AsUndecorated` trait is removed: `as_undecorated()` is now a
   method of `Decorated`.
+* Errors on an `account` or `commodity` `alias` which is already registered now point at the alias,
+  instead of the entire directive ([#189](https://github.com/xkikeg/okane/issues/189)).
+  Breaking: `okane-core` `AccountDeclaration`, `AccountDetail`, `CommodityDeclaration` and
+  `CommodityDetail` now take the `Decoration` type parameter, and their `Alias` holds
+  `decoration::Decorated<Cow<str>, Deco>`.
 * `okane-core` uses [jiff](https://crates.io/crates/jiff) instead of chrono, which is no longer
   maintained: dates are `jiff::civil::Date`, `PriceDBEntry::datetime` is `jiff::civil::DateTime`.
 * Lot price now takes a bare amount only, as Ledger does. An expression such as

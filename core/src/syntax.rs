@@ -73,9 +73,9 @@ pub enum LedgerStatement<'i, Deco: Decoration> {
     /// "include" directive.
     Include(IncludeFile<'i>),
     /// "account" directive.
-    Account(AccountDeclaration<'i>),
+    Account(AccountDeclaration<'i, Deco>),
     /// "commodity" directive.
-    Commodity(CommodityDeclaration<'i>),
+    Commodity(CommodityDeclaration<'i, Deco>),
 }
 
 /// Top-level comment. OK to have multi-line comment.
@@ -95,38 +95,38 @@ pub struct ApplyTag<'i> {
 pub struct IncludeFile<'i>(pub Cow<'i, str>);
 
 /// "account" directive to declare account information.
-#[derive(Debug, PartialEq, Eq)]
-pub struct AccountDeclaration<'i> {
+#[derive_where(Debug, PartialEq, Eq)]
+pub struct AccountDeclaration<'i, Deco: Decoration> {
     /// Canonical name of the account.
     pub name: Cow<'i, str>,
     /// sub-directives for the account.
-    pub details: Vec<AccountDetail<'i>>,
+    pub details: Vec<AccountDetail<'i, Deco>>,
 }
 
 /// Sub directives for "account" directive.
-#[derive(Debug, PartialEq, Eq)]
-pub enum AccountDetail<'i> {
+#[derive_where(Debug, PartialEq, Eq)]
+pub enum AccountDetail<'i, Deco: Decoration> {
     /// Comment is a pure comment without any semantics, similar to `TopLevelComment`.
     Comment(Cow<'i, str>),
     /// Note is a "note" sub-directive.
     /// Usually it would be one-line.
     Note(Cow<'i, str>),
     /// Declare the given string is an alias for the declared account.
-    Alias(Cow<'i, str>),
+    Alias(Decorated<Cow<'i, str>, Deco>),
 }
 
 /// "commodity" directive to declare commodity information.
-#[derive(Debug, PartialEq, Eq)]
-pub struct CommodityDeclaration<'i> {
+#[derive_where(Debug, PartialEq, Eq)]
+pub struct CommodityDeclaration<'i, Deco: Decoration> {
     /// Canonical name of the commodity.
     pub name: Cow<'i, str>,
     /// sub-directives for the commodity.
-    pub details: Vec<CommodityDetail<'i>>,
+    pub details: Vec<CommodityDetail<'i, Deco>>,
 }
 
 /// Sub directives for "commodity" directive.
-#[derive(Debug, PartialEq, Eq)]
-pub enum CommodityDetail<'i> {
+#[derive_where(Debug, PartialEq, Eq)]
+pub enum CommodityDetail<'i, Deco: Decoration> {
     /// Comment is a pure comment without any semantics, similar to `TopLevelComment`.
     Comment(Cow<'i, str>),
     /// Note is a "note" sub-directive to note the commodity.
@@ -134,7 +134,7 @@ pub enum CommodityDetail<'i> {
     Note(Cow<'i, str>),
     /// Declare the given string is an alias for the declared account.
     /// Multiple declaration should work.
-    Alias(Cow<'i, str>),
+    Alias(Decorated<Cow<'i, str>, Deco>),
     /// Format describes how the comodity should be printed.
     Format(expr::Amount<'i>),
 }

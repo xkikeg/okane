@@ -143,7 +143,7 @@ impl fmt::Display for IncludeFile<'_> {
     }
 }
 
-impl fmt::Display for AccountDeclaration<'_> {
+impl<Deco: Decoration> fmt::Display for AccountDeclaration<'_, Deco> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "account {}", self.name)?;
         for detail in &self.details {
@@ -152,17 +152,17 @@ impl fmt::Display for AccountDeclaration<'_> {
         Ok(())
     }
 }
-impl fmt::Display for AccountDetail<'_> {
+impl<Deco: Decoration> fmt::Display for AccountDetail<'_, Deco> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             AccountDetail::Comment(v) => LineWrapStr::wrap("    ; ", v).fmt(f),
             AccountDetail::Note(v) => LineWrapStr::wrap("    note ", v).fmt(f),
-            AccountDetail::Alias(v) => writeln!(f, "    alias {}", v),
+            AccountDetail::Alias(v) => writeln!(f, "    alias {}", v.as_undecorated()),
         }
     }
 }
 
-impl fmt::Display for WithContext<'_, CommodityDeclaration<'_>> {
+impl<Deco: Decoration> fmt::Display for WithContext<'_, CommodityDeclaration<'_, Deco>> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "commodity {}", self.value.name)?;
         for detail in &self.value.details {
@@ -171,12 +171,12 @@ impl fmt::Display for WithContext<'_, CommodityDeclaration<'_>> {
         Ok(())
     }
 }
-impl fmt::Display for WithContext<'_, CommodityDetail<'_>> {
+impl<Deco: Decoration> fmt::Display for WithContext<'_, CommodityDetail<'_, Deco>> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.value {
             CommodityDetail::Comment(v) => LineWrapStr::wrap("    ; ", v).fmt(f),
             CommodityDetail::Note(v) => LineWrapStr::wrap("    note ", v).fmt(f),
-            CommodityDetail::Alias(v) => writeln!(f, "    alias {}", v),
+            CommodityDetail::Alias(v) => writeln!(f, "    alias {}", v.as_undecorated()),
             CommodityDetail::Format(v) => writeln!(f, "    format {}", self.pass_context(v)),
         }
     }
