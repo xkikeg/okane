@@ -378,7 +378,7 @@ mod tests {
             assert_eq!(opts.end, None);
             assert_eq!(opts.price_db, Some(PathBuf::from("prices.db")));
             // Untouched, and untouchable from the form.
-            assert_eq!(opts.today, date(2024, 6, 1));
+            assert_eq!(opts.today, Some(date(2024, 6, 1)));
         });
     }
 

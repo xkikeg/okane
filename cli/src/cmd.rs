@@ -474,7 +474,8 @@ struct EvalOptions {
     exchange: Option<String>,
     /// Which date's rate the conversion to `exchange` uses.
     conversion: ConversionMode,
-    today: Date,
+    /// `--today`, if it's given.
+    today: Option<Date>,
     /// Transactions to report, with `--current` already turned into its end.
     date_range: query::DateRange,
     account_filter: AccountFilterMode,
@@ -488,7 +489,8 @@ pub enum ConversionMode {
     /// This is useful for evaluating income and expense,
     /// while it's pointless for assets and liabilities.
     Historical,
-    /// Convert at the rate of `--today`.
+    /// Convert at the rate of `--today`,
+    /// or of the day before `--end` if only `--end` is given.
     #[default]
     UpToDate,
 }
@@ -513,10 +515,12 @@ impl EvalOptions {
         }
     }
 
-    fn conversion_strategy(&self) -> query::ConversionStrategy {
+    fn conversion_strategy(&self, now: Date) -> query::ConversionStrategy {
         match self.conversion {
             ConversionMode::Historical => query::ConversionStrategy::Historical,
-            ConversionMode::UpToDate => query::ConversionStrategy::UpToDate { today: self.today },
+            ConversionMode::UpToDate => query::ConversionStrategy::UpToDate {
+                today: ui::report::conversion_date(self.today, self.date_range.end, now),
+            },
         }
     }
 
@@ -534,7 +538,7 @@ impl EvalOptions {
                 report::OwnedCommodity::from_string(ex.clone()),
             ))?;
         Ok(Some(query::Conversion {
-            strategy: self.conversion_strategy(),
+            strategy: self.conversion_strategy(jiff::ZonedDateTime::now().date()),
             target,
         }))
     }

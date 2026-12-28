@@ -31,7 +31,7 @@ pub(super) fn options() -> QueryOptions {
         price_db: None,
         exchange: None,
         historical: false,
-        today: date(2024, 6, 1),
+        today: Some(date(2024, 6, 1)),
         start: None,
         end: None,
     }

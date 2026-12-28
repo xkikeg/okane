@@ -28,7 +28,7 @@ mod search;
 mod testing;
 
 pub use app::App;
-pub use options::QueryOptions;
+pub use options::{QueryOptions, conversion_date};
 
 use bumpalo::Bump;
 use okane_core::load;
@@ -186,7 +186,7 @@ fn build_app<'ctx>(
     source_display: &str,
     snapshot: Option<&UiSnapshot>,
 ) -> anyhow::Result<App<'ctx>> {
-    let query = options.resolve(ctx)?;
+    let query = options.resolve(ctx, jiff::ZonedDateTime::now().date())?;
     let balance = ledger.balance(ctx, &query.balance_query())?.into_owned();
     let tree = report::BalanceTree::create(ctx, balance)?.into_nodes();
     let mut app = App::new(source_display.to_owned(), tree, query);

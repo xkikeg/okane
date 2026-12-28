@@ -9,6 +9,12 @@
 
 ### Changed
 
+* `-X` / `--exchange` with the up-to-date conversion (the default) now converts at the day before
+  `--end` when `--end` is given without `--today`, so that a report ending in the past is valued as
+  of its last day. This changes the output of existing commands passing `--end` without `--today`:
+  they used to convert at the current date. Pass `--today` with the current date explicitly to get
+  the previous result. `ui` follows the same rule, including when `--end` is changed in the `.` form
+  (https://github.com/xkikeg/okane/issues/675).
 * `okane-core` syntax types are now covariant over their lifetime, so e.g. a
   `plain::Transaction<'static>` can be used as a `plain::Transaction<'i>`.
   Breaking: decorated fields (`Transaction::posts`, `Posting::account` and `balance`,

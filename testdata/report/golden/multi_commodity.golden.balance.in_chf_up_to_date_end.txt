@@ -1,0 +1,11 @@
+Assets:Banks:Swiss Bank: 37518.47 CHF
+Assets:Banks:あおによし: 588.60 CHF
+Assets:Brokers:US Broker: 42223.60 CHF
+Assets:Wire:US Broker: 0
+Equity:Initial: -65945.49 CHF
+Expenses:Cash: 485.09 CHF
+Expenses:Comissions: 9.80 CHF
+Expenses:Commissions: 7.12 CHF
+Income:Capital Gain: -354.45 CHF
+Liabilities:My Card: 0
+Liabilities:Study Loan: -5886.04 CHF

@@ -527,8 +527,9 @@ struct EvalOptionsArgs {
     ///
     /// By default it points to the current local date.
     /// This value is used in `--current`, as well as currency conversion.
-    #[arg(long, visible_alias("now"),default_value_t = jiff::ZonedDateTime::now().date())]
-    today: Date,
+    /// If only `--end` is given, currency conversion uses the day before `--end` instead.
+    #[arg(long, visible_alias("now"))]
+    today: Option<Date>,
 
     /// Beginning of date range (inclusive).
     ///
@@ -539,6 +540,7 @@ struct EvalOptionsArgs {
     /// End of date range (exclusive).
     ///
     /// If specified, only transaction with the date before `--end` is considered.
+    /// Unless `--today` is given, currency conversion uses the day before `--end`.
     #[arg(long)]
     end: Option<Date>,
 
@@ -620,9 +622,14 @@ impl EvalOptionsArgs {
                     "--current and --end cannot be set simultaneously".to_string(),
                 ));
             }
-            (true, None) => Some(self.today.tomorrow().map_err(|_| {
-                InvalidFlagError(format!("cannot compute one day after today {}", self.today))
-            })?),
+            (true, None) => {
+                let today = self
+                    .today
+                    .unwrap_or_else(|| jiff::ZonedDateTime::now().date());
+                Some(today.tomorrow().map_err(|_| {
+                    InvalidFlagError(format!("cannot compute one day after today {today}"))
+                })?)
+            }
             (false, end) => end,
         };
         Ok(EvalOptions {
@@ -646,6 +653,7 @@ mod tests {
     use assert_matches::assert_matches;
     use clap::Parser as _;
     use jiff::civil::date;
+    use rstest::rstest;
 
     use crate::cmd::config;
 
@@ -959,5 +967,39 @@ mod tests {
             err.to_string(),
             format!("invalid flag: cannot compute one day after today {today}")
         );
+    }
+
+    #[rstest]
+    #[case::no_dates(&[], date(2025, 6, 30))]
+    #[case::only_end(&["--end=2025-01-01"], date(2024, 12, 31))]
+    #[case::today_wins_over_end(&["--end=2025-01-01", "--today=2025-03-31"], date(2025, 3, 31))]
+    #[case::only_today(&["--today=2025-03-31"], date(2025, 3, 31))]
+    #[case::current(&["--current", "--today=2025-03-31"], date(2025, 3, 31))]
+    fn eval_options_convert_at_the_day_before_end_without_today(
+        #[case] flags: &[&str],
+        #[case] want: Date,
+    ) {
+        let cmd = balance(build(&[&["balance", "-f", "a.ledger"], flags].concat()));
+        assert_eq!(
+            cmd.eval_options.conversion_strategy(date(2025, 6, 30)),
+            query::ConversionStrategy::UpToDate { today: want }
+        );
+    }
+
+    #[test]
+    fn eval_options_convert_at_the_local_date_with_current() {
+        // The date can change while the test is running.
+        let before = jiff::ZonedDateTime::now().date();
+        let cmd = balance(build(&["balance", "--current", "-f", "a.ledger"]));
+        let after = jiff::ZonedDateTime::now().date();
+        let end = cmd.eval_options.date_range.end.unwrap();
+        // The end is fixed when the flags are parsed, so the later date isn't used.
+        let strategy = cmd.eval_options.conversion_strategy(Date::MAX);
+        let today = assert_matches!(
+            strategy,
+            query::ConversionStrategy::UpToDate { today } => today
+        );
+        assert_eq!(today, end.yesterday().unwrap());
+        assert!((before..=after).contains(&today), "today: {today}");
     }
 }
