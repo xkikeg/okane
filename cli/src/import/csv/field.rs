@@ -110,11 +110,15 @@ impl FieldResolver {
         }
     }
 
+    /// Creates a new instance.
+    /// `header` must be `None` if the CSV doesn't have a header row,
+    /// then labels can't be resolved.
     pub fn try_new(
         config_mapping: &HashMap<config::FieldKey, config::FieldPos>,
-        header: &csv::StringRecord,
+        header: Option<&csv::StringRecord>,
     ) -> Result<Self, ImportError> {
-        let hm: HashMap<&str, Vec<OneBasedUsize>> = column_index(header)?;
+        let hm: HashMap<&str, Vec<OneBasedUsize>> =
+            header.map(column_index).transpose()?.unwrap_or_default();
         let mut not_found_labels: Vec<&str> = Vec::new();
         let mut ki: HashMap<config::FieldKey, Field> = HashMap::with_capacity(config_mapping.len());
         for (&k, pos) in config_mapping {
@@ -153,9 +157,18 @@ impl FieldResolver {
             }
         }
         if !not_found_labels.is_empty() {
+            not_found_labels.sort_unstable();
+            if header.is_none() {
+                return Err(ImportError::new(
+                    ImportErrorKind::InvalidConfig,
+                    format!(
+                        "labels can't be used in format.fields when format.has_header is false: got {}",
+                        not_found_labels.join(",")
+                    ),
+                ));
+            }
             let mut actual_labels: Vec<&str> = hm.keys().cloned().collect();
             actual_labels.sort_unstable();
-            not_found_labels.sort_unstable();
             return Err(ImportError::new(
                 ImportErrorKind::InvalidConfig,
                 format!(
@@ -301,7 +314,9 @@ mod tests {
 
         let got_err = FieldResolver::try_new(
             &config,
-            &csv::StringRecord::from(vec!["日付", "摘要", "金額", "日付", "日付"]),
+            Some(&csv::StringRecord::from(vec![
+                "日付", "摘要", "金額", "日付", "日付",
+            ])),
         )
         .unwrap_err();
 
@@ -324,13 +339,36 @@ mod tests {
 
         let got_err = FieldResolver::try_new(
             &config,
-            &csv::StringRecord::from(vec!["日付", "摘要", "お預け入れ額", "お引き出し額", "残高"]),
+            Some(&csv::StringRecord::from(vec![
+                "日付",
+                "摘要",
+                "お預け入れ額",
+                "お引き出し額",
+                "残高",
+            ])),
         )
         .unwrap_err();
 
         assert_eq!(ImportErrorKind::InvalidConfig, got_err.error_kind());
         assert_eq!(
             "field payee has invalid template {category} - {unknown}",
+            got_err.message()
+        );
+    }
+
+    #[test]
+    fn field_map_try_new_fails_on_label_without_header() {
+        let config: HashMap<FieldKey, FieldPos> = hashmap! {
+            FieldKey::Date => FieldPos::Index(one_based_32!(1)),
+            FieldKey::Payee => FieldPos::Label("摘要".to_owned()),
+            FieldKey::Amount => FieldPos::Label("金額".to_owned()),
+        };
+
+        let got_err = FieldResolver::try_new(&config, None).unwrap_err();
+
+        assert_eq!(ImportErrorKind::InvalidConfig, got_err.error_kind());
+        assert_eq!(
+            "labels can't be used in format.fields when format.has_header is false: got 摘要,金額",
             got_err.message()
         );
     }
@@ -347,7 +385,7 @@ mod tests {
 
         let got = FieldResolver::try_new(
             &config,
-            &csv::StringRecord::from(vec![
+            Some(&csv::StringRecord::from(vec![
                 "日付",
                 "摘要",
                 "お預け入れ額",
@@ -356,7 +394,7 @@ mod tests {
                 // unused fields can be duplicated
                 "unused",
                 "unused",
-            ]),
+            ])),
         )
         .unwrap();
 
@@ -389,7 +427,8 @@ mod tests {
             FieldKey::Amount => FieldPos::Index(one_based_32!(3)),
         };
         let got =
-            FieldResolver::try_new(&config, &csv::StringRecord::from(vec!["unrelated"])).unwrap();
+            FieldResolver::try_new(&config, Some(&csv::StringRecord::from(vec!["unrelated"])))
+                .unwrap();
         assert_eq!(
             got,
             FieldResolver {
@@ -420,7 +459,8 @@ mod tests {
             FieldKey::SecondaryCommodity => FieldPos::Index(one_based_32!(9)),
         };
         let got =
-            FieldResolver::try_new(&config, &csv::StringRecord::from(vec!["unrelated"])).unwrap();
+            FieldResolver::try_new(&config, Some(&csv::StringRecord::from(vec!["unrelated"])))
+                .unwrap();
         assert_eq!(
             got,
             FieldResolver {
@@ -453,7 +493,9 @@ mod tests {
         };
         let resolver = FieldResolver::try_new(
             &config,
-            &csv::StringRecord::from(vec!["date", "payee", "credit", "debit", "残高"]),
+            Some(&csv::StringRecord::from(vec![
+                "date", "payee", "credit", "debit", "残高",
+            ])),
         )
         .unwrap();
 
@@ -497,7 +539,13 @@ mod tests {
         };
         let fm = FieldResolver::try_new(
             &config,
-            &csv::StringRecord::from(vec!["日付", "摘要", "お預け入れ額", "お引き出し額", "残高"]),
+            Some(&csv::StringRecord::from(vec![
+                "日付",
+                "摘要",
+                "お預け入れ額",
+                "お引き出し額",
+                "残高",
+            ])),
         )
         .expect("FieldMap::try_new must succeed");
         let record =

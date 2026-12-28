@@ -87,6 +87,29 @@ rewrite:
     matcher:
       payee: coop
 ---
+path: csv_no_header.csv
+encoding: UTF-8
+account: Assets:Okane Bank
+account_type: asset
+commodity: CHF
+format:
+  date: "%Y-%m-%d"
+  has_header: false
+  fields:
+    date: 1
+    category: 2
+    note: 3
+    payee:
+      template: "{category} - {3}"
+    amount: 4
+rewrite:
+  - account: Income:Salary
+    matcher:
+      category: salary
+  - account: Expenses:Grocery
+    matcher:
+      payee: coop
+---
 path: csv_multi_currency.tsv
 encoding: UTF-8
 account: Assets:Okane Bank

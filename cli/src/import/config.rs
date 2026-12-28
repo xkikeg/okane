@@ -11,9 +11,9 @@ pub use commodity::{
     CommodityConversionSpec, ConversionAmountMode, ConversionRateMode, HiddenFee,
     HiddenFeeCondition, HiddenFeeRate,
 };
-#[cfg(test)]
-pub use format::FormatSpec;
 pub use format::{FieldKey, FieldPos, FileType, RowOrder, TemplateField};
+#[cfg(test)]
+pub use format::{FormatSpec, SkipSpec};
 pub use output::OutputSpec;
 pub use rewrite::{FieldMatcher, RewriteField, RewriteMatcher, RewriteRule};
 

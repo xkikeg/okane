@@ -1,0 +1,10 @@
+2024/07/01 * Salary - Okane Inc.
+    ; Okane Inc.
+    Assets:Okane Bank                        5000.00 CHF
+    Income:Salary                           -5000.00 CHF
+
+2024/07/02 * Card - Coop
+    ; Coop
+    Expenses:Grocery                           12.30 CHF
+    Assets:Okane Bank                         -12.30 CHF
+

@@ -4,6 +4,9 @@
 
 ### Added
 
+* `import` config accepts `format.has_header`. Set it to `false` to import a CSV without a header
+  row, with `format.fields` given by column number (https://github.com/xkikeg/okane/issues/239).
+
 ### Changed
 
 * `okane-core` syntax types are now covariant over their lifetime, so e.g. a

@@ -30,6 +30,10 @@ pub struct FormatSpec {
     #[serde(default)]
     pub delimiter: String,
     pub skip: Option<SkipSpec>,
+    /// Whether the file has a header row. By default (if None), true.
+    /// If false, [`FieldPos::Label`] can't be used in `fields`.
+    /// Only supported for CSV.
+    pub has_header: Option<bool>,
     /// Order of the row. By default (if None), old to new order.
     pub row_order: Option<RowOrder>,
 }
@@ -40,6 +44,7 @@ impl MergeOwned for FormatSpec {
         let fields = merge_non_empty!(self.fields, other.fields);
         let delimiter = merge_non_empty!(self.delimiter, other.delimiter);
         let skip = other.skip.or(self.skip);
+        let has_header = other.has_header.or(self.has_header);
         let row_order = other.row_order.or(self.row_order);
         Self {
             file_type: other.file_type.or(self.file_type),
@@ -47,6 +52,7 @@ impl MergeOwned for FormatSpec {
             fields,
             delimiter,
             skip,
+            has_header,
             row_order,
         }
     }
@@ -221,6 +227,7 @@ mod tests {
             },
             delimiter: ";".to_string(),
             skip: Some(SkipSpec { head: 2 }),
+            has_header: Some(false),
             row_order: Some(RowOrder::OldToNew),
         };
         let spec2 = FormatSpec {
@@ -231,6 +238,7 @@ mod tests {
             },
             delimiter: ",".to_string(),
             skip: Some(SkipSpec { head: 3 }),
+            has_header: Some(true),
             row_order: Some(RowOrder::NewToOld),
         };
 
