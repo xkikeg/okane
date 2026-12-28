@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798452273538,
+  "lastUpdate": 1798473508076,
   "repoUrl": "https://github.com/xkikeg/okane",
   "entries": {
     "Gungraun Benchmark": [
@@ -3470,6 +3470,95 @@ window.BENCHMARK_DATA = {
           {
             "name": "query_register::register/sort_date_warm",
             "value": 5078775,
+            "unit": "instructions"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "committer": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "distinct": true,
+          "id": "77ff73a149b68e951cea5b80a5a9b8762d734622",
+          "message": "report: drop zero entries from Amount\n\nAmount kept a zero entry for every commodity that summed to zero, so\n`(10 USD - 10 USD + 5 EUR)` stayed as `(0 USD + 5 EUR)`. That made the\nregister running total list every commodity seen so far, and let\ncheck_balance take the zero as one side of an exchange rate and panic\nwith division by zero.\n\nAmount now never holds a zero value: addition, subtraction, rounding,\nmultiplication and division drop it. The distinction between `0 USD`\nand `0` that the zeros used to carry matters only for expressions, as\nin balance assertion `= 0 USD`, so Evaluated gets a Single variant\nwhich keeps the commodity of single-commodity arithmetic even at zero.\n\nAmount::is_absolute_zero and Amount::remove_zero_entries are removed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T17:56:36+02:00",
+          "tree_id": "30a533c313fd2c267b0206c285a6f979aaaba8d1",
+          "url": "https://github.com/xkikeg/okane/commit/77ff73a149b68e951cea5b80a5a9b8762d734622"
+        },
+        "date": 1798473506412,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "load_process::load_on_memory/small",
+            "value": 108444658,
+            "unit": "instructions"
+          },
+          {
+            "name": "load_process::process/small",
+            "value": 148834630,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical",
+            "value": 35608247,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical_pricedb",
+            "value": 33671687,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_up_to_date",
+            "value": 45343,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/date_range_middle20",
+            "value": 10879671,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/account_filter",
+            "value": 718926,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical",
+            "value": 28078640,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical_pricedb",
+            "value": 30343307,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/date_range_middle20",
+            "value": 1424551,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/default",
+            "value": 5198995,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_cold",
+            "value": 13755977,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_warm",
+            "value": 5198280,
             "unit": "instructions"
           }
         ]
