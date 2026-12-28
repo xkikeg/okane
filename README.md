@@ -120,9 +120,7 @@ shorthands for `--conversion=historical` and `--conversion=up-to-date`.
 `OKANE_CONFIG=""` or `okane --no-config <command>` reads none.
 
 As the Ledger file comes from `-f` / `--file` or `source`, the arguments of
-`balance` and `register` are all account patterns. Passing the file as the first
-argument still works when neither is set, but it is deprecated and will be
-removed ([#653](https://github.com/xkikeg/okane/issues/653)).
+`balance` and `register` are all account patterns.
 
 ### Format the file
 

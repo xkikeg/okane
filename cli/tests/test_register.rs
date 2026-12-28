@@ -65,6 +65,7 @@ fn register_sort_original(
     let result = assert_cmd::Command::new(&*testing::BIN_PATH)
         .args([
             "register".as_ref(),
+            "-f".as_ref(),
             input.as_os_str(),
             "--sort=original".as_ref(),
         ])

@@ -115,16 +115,6 @@ pub(super) struct ImportArgs {
     #[arg(short = 'r', long, value_name = "FILE")]
     rules: Option<PathBuf>,
 
-    /// Deprecated name of `--rules`, kept so that existing scripts still work.
-    #[arg(
-        short = 'c',
-        long,
-        value_name = "FILE",
-        hide = true,
-        conflicts_with = "rules"
-    )]
-    config: Option<PathBuf>,
-
     /// Review the imported transactions in an interactive TUI before writing.
     #[arg(long)]
     interactive: bool,
@@ -146,12 +136,7 @@ pub(super) struct ImportArgs {
 impl ImportArgs {
     fn with_config(self, config: &Config) -> Self {
         Self {
-            rules: if self.rules.is_none() && self.config.is_none() {
-                config.import.rules.clone()
-            } else {
-                self.rules
-            },
-            config: self.config,
+            rules: self.rules.or_else(|| config.import.rules.clone()),
             interactive: self.interactive,
             ledger: self
                 .ledger
@@ -162,19 +147,12 @@ impl ImportArgs {
     }
 
     fn build(self) -> Result<ImportCmd, InvalidFlagError> {
-        let rules = match (self.rules, self.config) {
-            (Some(rules), _) => rules,
-            (None, Some(config)) => {
-                eprintln!("warning: `--config` / `-c` is deprecated, use `--rules` / `-r` instead");
-                config
-            }
-            (None, None) => {
-                return Err(InvalidFlagError(
-                    "--rules is required, unless `rules` is set in the `[import]` table of the config file"
-                        .to_string(),
-                ));
-            }
-        };
+        let rules = self.rules.ok_or_else(|| {
+            InvalidFlagError(
+                "--rules is required, unless `rules` is set in the `[import]` table of the config file"
+                    .to_string(),
+            )
+        })?;
         let mode = match (self.interactive, self.ledger, self.output) {
             (false, _, _) => ImportMode::Batch,
             (true, Some(ledger), Some(output)) => ImportMode::Interactive { ledger, output },
@@ -309,27 +287,6 @@ fn missing_ledger_file() -> InvalidFlagError {
     )
 }
 
-/// The Ledger file of `balance` and `register`, whose positional arguments
-/// are account patterns.
-///
-/// Without `--file` (or `source` in the config file), the first positional
-/// argument is taken as the file instead, as before `--file` existed.
-fn report_file(
-    file: Option<PathBuf>,
-    account: &mut Vec<String>,
-) -> Result<PathBuf, InvalidFlagError> {
-    if let Some(file) = file {
-        return Ok(file);
-    }
-    if account.is_empty() {
-        return Err(missing_ledger_file());
-    }
-    eprintln!(
-        "warning: passing the Ledger file as the first argument is deprecated, use `--file` / `-f` instead"
-    );
-    Ok(PathBuf::from(account.remove(0)))
-}
-
 #[derive(Args, Debug)]
 struct AccountsArgs {
     #[command(flatten)]
@@ -397,9 +354,6 @@ struct BalanceArgs {
     /// If none are set, show all accounts.
     ///
     /// If any of them are non-existing accounts, those are simply skipped.
-    ///
-    /// Without `--file` or `source` in the config file, the first one is
-    /// taken as the Ledger file instead, which is deprecated.
     #[arg(value_name = "ACCOUNT")]
     account: Vec<String>,
 }
@@ -413,10 +367,10 @@ impl BalanceArgs {
         }
     }
 
-    fn build(mut self) -> Result<BalanceCmd, InvalidFlagError> {
+    fn build(self) -> Result<BalanceCmd, InvalidFlagError> {
         Ok(BalanceCmd {
             eval_options: self.eval_options.build()?,
-            source: report_file(self.file, &mut self.account)?,
+            source: self.file.ok_or_else(missing_ledger_file)?,
             account: self.account,
         })
     }
@@ -474,9 +428,6 @@ struct RegisterArgs {
     /// If none are set, show all accounts.
     ///
     /// If any of them are non-existing accounts, those are simply skipped.
-    ///
-    /// Without `--file` or `source` in the config file, the first one is
-    /// taken as the Ledger file instead, which is deprecated.
     #[arg(value_name = "ACCOUNT")]
     account: Vec<String>,
 }
@@ -491,11 +442,11 @@ impl RegisterArgs {
         }
     }
 
-    fn build(mut self) -> Result<RegisterCmd, InvalidFlagError> {
+    fn build(self) -> Result<RegisterCmd, InvalidFlagError> {
         Ok(RegisterCmd {
             eval_options: self.eval_options.build()?,
             sort: self.sort.unwrap_or_default(),
-            source: report_file(self.file, &mut self.account)?,
+            source: self.file.ok_or_else(missing_ledger_file)?,
             account: self.account,
         })
     }
@@ -746,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn report_file_comes_from_file_flag_then_config_then_first_positional() {
+    fn report_file_comes_from_file_flag_then_config() {
         let config = Config::builder().source("config.ledger").build();
         let cmd = balance(build_with(
             &["balance", "-f", "x.ledger", "Assets"],
@@ -758,10 +709,6 @@ mod tests {
         let cmd = balance(build_with(&["balance", "Assets"], &config));
         assert_eq!(cmd.source, PathBuf::from("config.ledger"));
         assert_eq!(cmd.account, ["Assets"]);
-
-        let cmd = balance(build(&["balance", "legacy.ledger", "Assets"]));
-        assert_eq!(cmd.source, PathBuf::from("legacy.ledger"));
-        assert_eq!(cmd.account, ["Assets"]);
     }
 
     #[test]
@@ -769,6 +716,8 @@ mod tests {
         let expected = "invalid flag: no Ledger file given; pass it with --file, or set `source` in the config file";
         assert_eq!(build(&["balance"]).unwrap_err().to_string(), expected);
         assert_eq!(build(&["accounts"]).unwrap_err().to_string(), expected);
+        let err = build(&["balance", "x.ledger", "Assets"]).unwrap_err();
+        assert_eq!(err.to_string(), expected);
     }
 
     #[test]
@@ -850,17 +799,12 @@ mod tests {
             rules(&["import", "--rules", "cli.yml", "in.csv"]),
             Path::new("cli.yml")
         );
-        assert_eq!(
-            rules(&["import", "-c", "old.yml", "in.csv"]),
-            Path::new("old.yml")
-        );
         assert_eq!(rules(&["import", "in.csv"]), Path::new("config.yml"));
     }
 
     fn import_args(interactive: bool, ledger: bool, output: bool) -> ImportArgs {
         ImportArgs {
             rules: Some(PathBuf::from("rules.yml")),
-            config: None,
             interactive,
             ledger: ledger.then(|| PathBuf::from("root.ledger")),
             output: output.then(|| PathBuf::from("out.ledger")),
@@ -883,16 +827,6 @@ mod tests {
             ImportMode::Interactive { ledger, output }
                 if ledger.as_os_str() == "root.ledger" && output.as_os_str() == "out.ledger"
         );
-    }
-
-    #[test]
-    fn import_build_takes_rules_from_deprecated_config() {
-        let args = ImportArgs {
-            rules: None,
-            config: Some(PathBuf::from("old.yml")),
-            ..import_args(false, false, false)
-        };
-        assert_eq!(args.build().unwrap().rules, PathBuf::from("old.yml"));
     }
 
     #[test]

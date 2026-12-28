@@ -37,7 +37,7 @@ cargo bench --bench report_gungraun
 
 # Run the CLI during development
 cargo run -- <subcommand> [args]
-RUST_LOG=info cargo run -- import --config path/to/config.yml path/to/input.csv
+RUST_LOG=info cargo run -- import --rules path/to/rules.yml path/to/input.csv
 ```
 
 Minimum supported Rust version: **1.88.0**.
