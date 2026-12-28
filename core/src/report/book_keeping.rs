@@ -51,6 +51,10 @@ pub enum BookKeepError {
     InvalidAccountAlias(String),
     #[error("already registered commodity alias: {0}")]
     InvalidCommodityAlias(String),
+    #[error("commodity {declared} cannot have format of the different commodity {format}")]
+    CommodityFormatMismatch { declared: String, format: String },
+    #[error("commodity {0} cannot have format without commodity")]
+    CommodityFormatWithoutCommodity(String),
     #[error("posting without commodity should not have exchange")]
     ZeroAmountWithExchange(TrackedSpan),
     #[error("cost or lot exchange must not be zero")]

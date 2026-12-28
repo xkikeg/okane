@@ -116,17 +116,29 @@ fn process_commodity<'ctx>(
     commodity: &syntax::CommodityDeclaration<'_>,
 ) -> Result<(), BookKeepError> {
     let canonical = ctx.commodities.ensure(&commodity.name);
+    // Aliases must be registered first, as format can use an alias declared after that.
     for cd in &commodity.details {
-        match cd {
-            syntax::CommodityDetail::Alias(alias) => {
-                ctx.commodities
-                    .register_alias(alias, canonical)
-                    .map_err(|_| BookKeepError::InvalidCommodityAlias(alias.to_string()))?;
+        if let syntax::CommodityDetail::Alias(alias) = cd {
+            ctx.commodities
+                .register_alias(alias, canonical)
+                .map_err(|_| BookKeepError::InvalidCommodityAlias(alias.to_string()))?;
+        }
+    }
+    for cd in &commodity.details {
+        if let syntax::CommodityDetail::Format(format_amount) = cd {
+            let name = &format_amount.commodity;
+            if name.is_empty() {
+                return Err(BookKeepError::CommodityFormatWithoutCommodity(
+                    commodity.name.to_string(),
+                ));
             }
-            syntax::CommodityDetail::Format(format_amount) => {
-                ctx.commodities.set_format(canonical, format_amount.value);
+            if ctx.commodities.resolve(name) != Some(canonical) {
+                return Err(BookKeepError::CommodityFormatMismatch {
+                    declared: commodity.name.to_string(),
+                    format: name.to_string(),
+                });
             }
-            _ => {}
+            ctx.commodities.set_format(canonical, format_amount.value);
         }
     }
     Ok(())
@@ -141,6 +153,8 @@ mod tests {
 
     use assert_matches::assert_matches;
     use bumpalo::Bump;
+    use maplit::hashmap;
+    use rstest::rstest;
 
     use super::super::account::{AccountAggregate, AccountTreeKey};
 
@@ -170,6 +184,63 @@ mod tests {
         assert_eq!(
             Some(AccountTreeKey::Descendant(parent)),
             ctx.account_tree.parent(child1)
+        );
+    }
+
+    fn process_str(content: &str) -> Result<(), BookKeepError> {
+        let arena = Bump::new();
+        let mut ctx = ReportContext::new(&arena);
+        let path = PathBuf::from("path/to/file.ledger");
+        let fs = load::FakeFileSystem::from(hashmap! {
+            path.clone() => content.as_bytes().to_vec(),
+        });
+        match process(
+            &mut ctx,
+            load::Loader::new(path, fs),
+            &ProcessOptions::default(),
+        ) {
+            Ok(_) => Ok(()),
+            Err(ReportError::BookKeep(err, _)) => Err(err),
+            Err(err) => panic!("unexpected error: {err:?}"),
+        }
+    }
+
+    #[rstest]
+    #[case::same_commodity("commodity Foo\n    format 100.00 Foo\n")]
+    #[case::alias("commodity Foo\n    alias F\n    format 100.00 F\n")]
+    #[case::alias_after_format("commodity Foo\n    format 100.00 F\n    alias F\n")]
+    fn process_accepts_commodity_format(#[case] content: &str) {
+        assert_eq!(Ok(()), process_str(content));
+    }
+
+    #[rstest]
+    #[case::unknown_commodity("commodity Foo\n    format 100.00 Bar\n")]
+    #[case::known_commodity("commodity Bar\ncommodity Foo\n    format 100.00 Bar\n")]
+    fn process_fails_on_commodity_format_mismatch(#[case] content: &str) {
+        assert_eq!(
+            Err(BookKeepError::CommodityFormatMismatch {
+                declared: "Foo".to_string(),
+                format: "Bar".to_string(),
+            }),
+            process_str(content)
+        );
+    }
+
+    #[test]
+    fn process_fails_on_commodity_format_without_commodity() {
+        assert_eq!(
+            Err(BookKeepError::CommodityFormatWithoutCommodity(
+                "Foo".to_string()
+            )),
+            process_str("commodity Foo\n    format 100.00\n")
+        );
+    }
+
+    #[test]
+    fn process_fails_on_occupied_commodity_alias() {
+        assert_eq!(
+            Err(BookKeepError::InvalidCommodityAlias("Bar".to_string())),
+            process_str("commodity Bar\ncommodity Foo\n    alias Bar\n")
         );
     }
 }

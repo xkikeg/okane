@@ -1,0 +1,4 @@
+; Commodity directive with the format without commodity.
+
+commodity Foo
+    format 100.00

@@ -26,6 +26,9 @@
 
 ### Fixed
 
+* `commodity` directive now fails when its `format` uses a different commodity or none
+  ([#234](https://github.com/xkikeg/okane/issues/234)).
+
 ## [0.22.0] - 2026-12-07
 
 ### Added
