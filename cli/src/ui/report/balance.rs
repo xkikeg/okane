@@ -21,7 +21,9 @@ use crate::ui::table::{NavCommand, TableNav, key_to_nav};
 
 use super::register::{OwnedRegisterScope, RegisterScope};
 use super::render::amount_line_count;
-use super::search::{SearchIntent, SearchKey, SearchMessage, SearchState, Searchable};
+use super::search::{
+    SearchContext, SearchIntent, SearchKey, SearchMessage, SearchState, Searchable,
+};
 
 /// Whether the balance screen shows a flat account list or the account tree.
 ///
@@ -241,8 +243,13 @@ impl<'ctx> BalanceView<'ctx> {
     }
 
     /// Applies a [`BalanceMessage`], returning a [`BalanceAction`] for the
-    /// cross-screen transitions the view cannot perform itself.
-    pub(super) fn update(&mut self, msg: BalanceMessage) -> Option<BalanceAction<'ctx>> {
+    /// cross-screen transitions the view cannot perform itself. Search
+    /// patterns are translated through `cx`, the session's.
+    pub(super) fn update(
+        &mut self,
+        msg: BalanceMessage,
+        cx: SearchContext<'_>,
+    ) -> Option<BalanceAction<'ctx>> {
         match msg {
             BalanceMessage::Nav(cmd) => {
                 self.search.end_interactive();
@@ -255,12 +262,18 @@ impl<'ctx> BalanceView<'ctx> {
                     return Some(BalanceAction::OpenRegister { scope });
                 }
             }
-            BalanceMessage::Search(msg) => self.search.update(msg, &mut self.nav, &self.rows),
+            BalanceMessage::Search(msg) => self.search.update(msg, &mut self.nav, &self.rows, cx),
             BalanceMessage::ToggleTree => self.toggle_tree(),
-            BalanceMessage::ToggleFold => self.fold_selected(),
-            BalanceMessage::ToggleFoldAll => self.fold_all(),
+            BalanceMessage::ToggleFold => self.fold_selected(cx),
+            BalanceMessage::ToggleFoldAll => self.fold_all(cx),
         }
         None
+    }
+
+    /// Matches the active search again, as after the session switched its
+    /// syntax.
+    pub(super) fn recompute_search(&mut self, cx: SearchContext<'_>) {
+        self.search.recompute(&mut self.nav, &self.rows, cx);
     }
 
     /// Translates a key event into a [`BalanceMessage`]. The editing search
@@ -442,16 +455,16 @@ impl<'ctx> BalanceView<'ctx> {
 
     /// Folds/unfolds the selected node (tree view only, and only when it has
     /// children), rebuilds the rows, then recomputes the active search.
-    fn fold_selected(&mut self) {
+    fn fold_selected(&mut self, cx: SearchContext<'_>) {
         self.toggle_fold_selected();
-        self.search.recompute(&mut self.nav, &self.rows);
+        self.search.recompute(&mut self.nav, &self.rows, cx);
     }
 
     /// Folds or unfolds every node (tree view only), rebuilds the rows, then
     /// recomputes the active search.
-    fn fold_all(&mut self) {
+    fn fold_all(&mut self, cx: SearchContext<'_>) {
         self.toggle_fold_all();
-        self.search.recompute(&mut self.nav, &self.rows);
+        self.search.recompute(&mut self.nav, &self.rows, cx);
     }
 
     fn toggle_fold_selected(&mut self) {
@@ -572,7 +585,7 @@ impl<'ctx> BalanceView<'ctx> {
     /// the selection follows the previously selected account (or the closest
     /// one by name when it disappeared), and any active search is recomputed
     /// against the new rows.
-    pub(super) fn restore(&mut self, snapshot: &BalanceSnapshot) {
+    pub(super) fn restore(&mut self, snapshot: &BalanceSnapshot, cx: SearchContext<'_>) {
         self.mode = snapshot.mode;
         self.apply_folded_names(&snapshot.folded);
         self.rebuild_rows();
@@ -584,8 +597,12 @@ impl<'ctx> BalanceView<'ctx> {
             self.nav.select_item(idx);
         }
 
-        self.search
-            .restore(snapshot.search.as_ref(), &snapshot.last_search, &self.rows);
+        self.search.restore(
+            snapshot.search.as_ref(),
+            &snapshot.last_search,
+            &self.rows,
+            cx,
+        );
     }
 }
 
@@ -606,6 +623,7 @@ pub(super) fn restore_index(prev_name: &str, rows: &[BalanceRow<'_>]) -> Option<
 
 #[cfg(test)]
 mod tests {
+    use super::super::search::{SearchSyntax, Translator};
     use super::*;
 
     use assert_matches::assert_matches;
@@ -616,6 +634,12 @@ mod tests {
     use rust_decimal_macros::dec;
 
     use super::super::testing::process;
+
+    /// Plain-regex search, as without migemo.
+    const PLAIN: SearchContext<'static> = SearchContext {
+        translator: Translator::PLAIN,
+        syntax: SearchSyntax::Regex,
+    };
 
     const ACCOUNTS: &[&str] = &[
         "Assets:Bank",      // 0
@@ -706,10 +730,10 @@ mod tests {
     fn start_search_records_origin() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Nav(NavCommand::Down));
-        view.update(BalanceMessage::Nav(NavCommand::Down));
+        view.update(BalanceMessage::Nav(NavCommand::Down), PLAIN);
+        view.update(BalanceMessage::Nav(NavCommand::Down), PLAIN);
         assert_eq!(selected(&view), Some(2));
-        view.update(BalanceMessage::Search(SearchMessage::StartModal));
+        view.update(BalanceMessage::Search(SearchMessage::StartModal), PLAIN);
         let search = view.search.active.as_ref().expect("search active");
         assert_eq!(
             search.intent.mode,
@@ -724,10 +748,10 @@ mod tests {
     fn incremental_jumps_to_first_match_at_or_after_origin() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Nav(NavCommand::Down));
-        view.update(BalanceMessage::Search(SearchMessage::StartModal));
+        view.update(BalanceMessage::Nav(NavCommand::Down), PLAIN);
+        view.update(BalanceMessage::Search(SearchMessage::StartModal), PLAIN);
         for c in "assets".chars() {
-            view.update(BalanceMessage::Search(SearchMessage::Push(c)));
+            view.update(BalanceMessage::Search(SearchMessage::Push(c)), PLAIN);
         }
         let search = view.search.active.as_ref().unwrap();
         assert_eq!(search.matched_rows(), [0, 1]);
@@ -740,11 +764,11 @@ mod tests {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
         for _ in 0..3 {
-            view.update(BalanceMessage::Nav(NavCommand::Down));
+            view.update(BalanceMessage::Nav(NavCommand::Down), PLAIN);
         }
-        view.update(BalanceMessage::Search(SearchMessage::StartModal));
+        view.update(BalanceMessage::Search(SearchMessage::StartModal), PLAIN);
         for c in "assets".chars() {
-            view.update(BalanceMessage::Search(SearchMessage::Push(c)));
+            view.update(BalanceMessage::Search(SearchMessage::Push(c)), PLAIN);
         }
         assert_eq!(view.search.active.as_ref().unwrap().matched_rows(), [0, 1]);
         assert_eq!(selected(&view), Some(0));
@@ -756,7 +780,7 @@ mod tests {
     fn incremental_search_swallows_navigation_keys() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartModal));
+        view.update(BalanceMessage::Search(SearchMessage::StartModal), PLAIN);
         assert_eq!(view.key_to_message(key(KeyCode::Down)), None);
         assert_eq!(view.key_to_message(key(KeyCode::PageDown)), None);
     }
@@ -765,8 +789,8 @@ mod tests {
     fn incremental_invalid_regex_sets_error() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartModal));
-        view.update(BalanceMessage::Search(SearchMessage::Push('[')));
+        view.update(BalanceMessage::Search(SearchMessage::StartModal), PLAIN);
+        view.update(BalanceMessage::Search(SearchMessage::Push('[')), PLAIN);
         let search = view.search.active.as_ref().unwrap();
         assert_matches!(search.err(), Some(_));
         assert!(search.matched_rows().is_empty());
@@ -776,13 +800,13 @@ mod tests {
     fn backspace_recomputes_matches() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartModal));
+        view.update(BalanceMessage::Search(SearchMessage::StartModal), PLAIN);
         for c in "cash".chars() {
-            view.update(BalanceMessage::Search(SearchMessage::Push(c)));
+            view.update(BalanceMessage::Search(SearchMessage::Push(c)), PLAIN);
         }
         assert_eq!(view.search.active.as_ref().unwrap().matched_rows(), [1]);
-        view.update(BalanceMessage::Search(SearchMessage::Pop));
-        view.update(BalanceMessage::Search(SearchMessage::Pop));
+        view.update(BalanceMessage::Search(SearchMessage::Pop), PLAIN);
+        view.update(BalanceMessage::Search(SearchMessage::Pop), PLAIN);
         assert_eq!(view.search.active.as_ref().unwrap().matched_rows(), [1, 4]);
     }
 
@@ -790,8 +814,8 @@ mod tests {
     fn submit_empty_exits_search() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartModal));
-        view.update(BalanceMessage::Search(SearchMessage::Submit));
+        view.update(BalanceMessage::Search(SearchMessage::StartModal), PLAIN);
+        view.update(BalanceMessage::Search(SearchMessage::Submit), PLAIN);
         assert!(view.search.active.is_none());
     }
 
@@ -799,9 +823,9 @@ mod tests {
     fn submit_nonempty_enters_fixed_phase() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartModal));
-        view.update(BalanceMessage::Search(SearchMessage::Push('a')));
-        view.update(BalanceMessage::Search(SearchMessage::Submit));
+        view.update(BalanceMessage::Search(SearchMessage::StartModal), PLAIN);
+        view.update(BalanceMessage::Search(SearchMessage::Push('a')), PLAIN);
+        view.update(BalanceMessage::Search(SearchMessage::Submit), PLAIN);
         assert_eq!(
             view.search.active.as_ref().unwrap().intent.mode,
             SearchMode::Modal(SearchPhase::Fixed)
@@ -812,20 +836,21 @@ mod tests {
     fn isearch_forward_jumps_and_repeats() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartInteractive(
-            SearchDirection::Forward,
-        )));
+        view.update(
+            BalanceMessage::Search(SearchMessage::StartInteractive(SearchDirection::Forward)),
+            PLAIN,
+        );
         let search = view.search.active.as_ref().unwrap();
         assert_eq!(search.intent.mode, SearchMode::Interactive);
         assert_eq!(search.intent.dir, SearchDirection::Forward);
         for c in "assets".chars() {
-            view.update(BalanceMessage::Search(SearchMessage::Push(c)));
+            view.update(BalanceMessage::Search(SearchMessage::Push(c)), PLAIN);
         }
         assert_eq!(view.search.active.as_ref().unwrap().matched_rows(), [0, 1]);
         assert_eq!(selected(&view), Some(0));
-        view.update(BalanceMessage::Search(SearchMessage::Next));
+        view.update(BalanceMessage::Search(SearchMessage::Next), PLAIN);
         assert_eq!(selected(&view), Some(1));
-        view.update(BalanceMessage::Search(SearchMessage::Next));
+        view.update(BalanceMessage::Search(SearchMessage::Next), PLAIN);
         assert_eq!(selected(&view), Some(0));
     }
 
@@ -833,15 +858,16 @@ mod tests {
     fn isearch_backward_jumps_to_last_match() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Nav(NavCommand::Last));
-        view.update(BalanceMessage::Search(SearchMessage::StartInteractive(
-            SearchDirection::Backward,
-        )));
+        view.update(BalanceMessage::Nav(NavCommand::Last), PLAIN);
+        view.update(
+            BalanceMessage::Search(SearchMessage::StartInteractive(SearchDirection::Backward)),
+            PLAIN,
+        );
         for c in "assets".chars() {
-            view.update(BalanceMessage::Search(SearchMessage::Push(c)));
+            view.update(BalanceMessage::Search(SearchMessage::Push(c)), PLAIN);
         }
         assert_eq!(selected(&view), Some(1));
-        view.update(BalanceMessage::Search(SearchMessage::Prev));
+        view.update(BalanceMessage::Search(SearchMessage::Prev), PLAIN);
         assert_eq!(selected(&view), Some(0));
     }
 
@@ -852,16 +878,17 @@ mod tests {
             &arena,
             &["Assets:A", "Bonds:x", "Assets:B", "Bonds:y", "Assets:C"],
         );
-        view.update(BalanceMessage::Search(SearchMessage::StartInteractive(
-            SearchDirection::Forward,
-        )));
+        view.update(
+            BalanceMessage::Search(SearchMessage::StartInteractive(SearchDirection::Forward)),
+            PLAIN,
+        );
         for c in "assets".chars() {
-            view.update(BalanceMessage::Search(SearchMessage::Push(c)));
+            view.update(BalanceMessage::Search(SearchMessage::Push(c)), PLAIN);
         }
         assert_eq!(selected(&view), Some(0));
-        view.update(BalanceMessage::Search(SearchMessage::Prev));
+        view.update(BalanceMessage::Search(SearchMessage::Prev), PLAIN);
         assert_eq!(selected(&view), Some(4));
-        view.update(BalanceMessage::Search(SearchMessage::Pop));
+        view.update(BalanceMessage::Search(SearchMessage::Pop), PLAIN);
         assert_eq!(selected(&view), Some(4));
     }
 
@@ -869,15 +896,16 @@ mod tests {
     fn isearch_cancel_restores_origin() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Nav(NavCommand::Down));
-        view.update(BalanceMessage::Nav(NavCommand::Down));
-        view.update(BalanceMessage::Search(SearchMessage::StartInteractive(
-            SearchDirection::Forward,
-        )));
+        view.update(BalanceMessage::Nav(NavCommand::Down), PLAIN);
+        view.update(BalanceMessage::Nav(NavCommand::Down), PLAIN);
+        view.update(
+            BalanceMessage::Search(SearchMessage::StartInteractive(SearchDirection::Forward)),
+            PLAIN,
+        );
         for c in "assets".chars() {
-            view.update(BalanceMessage::Search(SearchMessage::Push(c)));
+            view.update(BalanceMessage::Search(SearchMessage::Push(c)), PLAIN);
         }
-        view.update(BalanceMessage::Search(SearchMessage::Cancel));
+        view.update(BalanceMessage::Search(SearchMessage::Cancel), PLAIN);
         assert!(view.search.active.is_none());
         assert_eq!(selected(&view), Some(2));
     }
@@ -886,18 +914,19 @@ mod tests {
     fn search_pattern_is_remembered_for_recall() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartModal));
+        view.update(BalanceMessage::Search(SearchMessage::StartModal), PLAIN);
         for c in "salary".chars() {
-            view.update(BalanceMessage::Search(SearchMessage::Push(c)));
+            view.update(BalanceMessage::Search(SearchMessage::Push(c)), PLAIN);
         }
-        view.update(BalanceMessage::Search(SearchMessage::Submit));
-        view.update(BalanceMessage::Search(SearchMessage::Close));
+        view.update(BalanceMessage::Search(SearchMessage::Submit), PLAIN);
+        view.update(BalanceMessage::Search(SearchMessage::Close), PLAIN);
         assert_eq!(&view.search.last, "salary");
 
-        view.update(BalanceMessage::Search(SearchMessage::StartInteractive(
-            SearchDirection::Forward,
-        )));
-        view.update(BalanceMessage::Search(SearchMessage::Next));
+        view.update(
+            BalanceMessage::Search(SearchMessage::StartInteractive(SearchDirection::Forward)),
+            PLAIN,
+        );
+        view.update(BalanceMessage::Search(SearchMessage::Next), PLAIN);
         let search = view.search.active.as_ref().unwrap();
         assert_eq!(search.intent.input, "salary");
         assert!(!search.intent.no_previous);
@@ -909,14 +938,15 @@ mod tests {
     fn isearch_recall_without_history_shows_notice() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartInteractive(
-            SearchDirection::Forward,
-        )));
-        view.update(BalanceMessage::Search(SearchMessage::Next));
+        view.update(
+            BalanceMessage::Search(SearchMessage::StartInteractive(SearchDirection::Forward)),
+            PLAIN,
+        );
+        view.update(BalanceMessage::Search(SearchMessage::Next), PLAIN);
         let search = view.search.active.as_ref().unwrap();
         assert!(search.intent.no_previous);
         assert!(search.intent.input.is_empty());
-        view.update(BalanceMessage::Search(SearchMessage::Push('a')));
+        view.update(BalanceMessage::Search(SearchMessage::Push('a')), PLAIN);
         assert!(!view.search.active.as_ref().unwrap().intent.no_previous);
     }
 
@@ -924,13 +954,14 @@ mod tests {
     fn isearch_move_ends_search_and_navigates() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartInteractive(
-            SearchDirection::Forward,
-        )));
+        view.update(
+            BalanceMessage::Search(SearchMessage::StartInteractive(SearchDirection::Forward)),
+            PLAIN,
+        );
         for c in "assets".chars() {
-            view.update(BalanceMessage::Search(SearchMessage::Push(c)));
+            view.update(BalanceMessage::Search(SearchMessage::Push(c)), PLAIN);
         }
-        view.update(BalanceMessage::Nav(NavCommand::Down));
+        view.update(BalanceMessage::Nav(NavCommand::Down), PLAIN);
         assert!(view.search.active.is_none());
         assert_eq!(selected(&view), Some(1));
         assert_eq!(&view.search.last, "assets");
@@ -940,13 +971,14 @@ mod tests {
     fn isearch_open_register_ends_search() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartInteractive(
-            SearchDirection::Forward,
-        )));
+        view.update(
+            BalanceMessage::Search(SearchMessage::StartInteractive(SearchDirection::Forward)),
+            PLAIN,
+        );
         for c in "salary".chars() {
-            view.update(BalanceMessage::Search(SearchMessage::Push(c)));
+            view.update(BalanceMessage::Search(SearchMessage::Push(c)), PLAIN);
         }
-        let action = view.update(BalanceMessage::OpenRegister);
+        let action = view.update(BalanceMessage::OpenRegister, PLAIN);
         assert_matches!(action, Some(BalanceAction::OpenRegister { .. }));
         assert!(view.search.active.is_none());
         assert_eq!(selected(&view), Some(3));
@@ -956,12 +988,12 @@ mod tests {
     fn modal_fixed_search_survives_navigation() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartModal));
+        view.update(BalanceMessage::Search(SearchMessage::StartModal), PLAIN);
         for c in "assets".chars() {
-            view.update(BalanceMessage::Search(SearchMessage::Push(c)));
+            view.update(BalanceMessage::Search(SearchMessage::Push(c)), PLAIN);
         }
-        view.update(BalanceMessage::Search(SearchMessage::Submit));
-        view.update(BalanceMessage::Nav(NavCommand::Down));
+        view.update(BalanceMessage::Search(SearchMessage::Submit), PLAIN);
+        view.update(BalanceMessage::Nav(NavCommand::Down), PLAIN);
         assert!(view.search.active.is_some());
     }
 
@@ -970,11 +1002,12 @@ mod tests {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
         view.search.last = "assets".to_owned();
-        view.update(BalanceMessage::Nav(NavCommand::Last));
-        view.update(BalanceMessage::Search(SearchMessage::StartInteractive(
-            SearchDirection::Forward,
-        )));
-        view.update(BalanceMessage::Search(SearchMessage::Prev));
+        view.update(BalanceMessage::Nav(NavCommand::Last), PLAIN);
+        view.update(
+            BalanceMessage::Search(SearchMessage::StartInteractive(SearchDirection::Forward)),
+            PLAIN,
+        );
+        view.update(BalanceMessage::Search(SearchMessage::Prev), PLAIN);
         let search = view.search.active.as_ref().unwrap();
         assert_eq!(search.intent.input, "assets");
         assert_eq!(search.intent.mode, SearchMode::Interactive);
@@ -986,14 +1019,14 @@ mod tests {
     fn cancel_restores_origin() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Nav(NavCommand::Down));
-        view.update(BalanceMessage::Nav(NavCommand::Down));
-        view.update(BalanceMessage::Search(SearchMessage::StartModal));
+        view.update(BalanceMessage::Nav(NavCommand::Down), PLAIN);
+        view.update(BalanceMessage::Nav(NavCommand::Down), PLAIN);
+        view.update(BalanceMessage::Search(SearchMessage::StartModal), PLAIN);
         for c in "assets".chars() {
-            view.update(BalanceMessage::Search(SearchMessage::Push(c)));
+            view.update(BalanceMessage::Search(SearchMessage::Push(c)), PLAIN);
         }
         assert_eq!(selected(&view), Some(0));
-        view.update(BalanceMessage::Search(SearchMessage::Cancel));
+        view.update(BalanceMessage::Search(SearchMessage::Cancel), PLAIN);
         assert!(view.search.active.is_none());
         assert_eq!(selected(&view), Some(2));
     }
@@ -1002,13 +1035,13 @@ mod tests {
     fn close_keeps_selection() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartModal));
+        view.update(BalanceMessage::Search(SearchMessage::StartModal), PLAIN);
         for c in "salary".chars() {
-            view.update(BalanceMessage::Search(SearchMessage::Push(c)));
+            view.update(BalanceMessage::Search(SearchMessage::Push(c)), PLAIN);
         }
-        view.update(BalanceMessage::Search(SearchMessage::Submit));
+        view.update(BalanceMessage::Search(SearchMessage::Submit), PLAIN);
         assert_eq!(selected(&view), Some(3));
-        view.update(BalanceMessage::Search(SearchMessage::Close));
+        view.update(BalanceMessage::Search(SearchMessage::Close), PLAIN);
         assert!(view.search.active.is_none());
         assert_eq!(selected(&view), Some(3));
     }
@@ -1017,17 +1050,17 @@ mod tests {
     fn search_next_prev_wrap_over_matches() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartModal));
+        view.update(BalanceMessage::Search(SearchMessage::StartModal), PLAIN);
         for c in "assets".chars() {
-            view.update(BalanceMessage::Search(SearchMessage::Push(c)));
+            view.update(BalanceMessage::Search(SearchMessage::Push(c)), PLAIN);
         }
-        view.update(BalanceMessage::Search(SearchMessage::Submit));
+        view.update(BalanceMessage::Search(SearchMessage::Submit), PLAIN);
         assert_eq!(selected(&view), Some(0));
-        view.update(BalanceMessage::Search(SearchMessage::Next));
+        view.update(BalanceMessage::Search(SearchMessage::Next), PLAIN);
         assert_eq!(selected(&view), Some(1));
-        view.update(BalanceMessage::Search(SearchMessage::Next));
+        view.update(BalanceMessage::Search(SearchMessage::Next), PLAIN);
         assert_eq!(selected(&view), Some(0));
-        view.update(BalanceMessage::Search(SearchMessage::Prev));
+        view.update(BalanceMessage::Search(SearchMessage::Prev), PLAIN);
         assert_eq!(selected(&view), Some(1));
     }
 
@@ -1107,7 +1140,7 @@ mod tests {
 
         for mode in [DisplayMode::Flat, DisplayMode::Tree] {
             if view.mode != mode {
-                view.update(BalanceMessage::ToggleTree);
+                view.update(BalanceMessage::ToggleTree, PLAIN);
             }
             let total = &view.rows[0];
             assert_eq!(total.full_name(), "(total)");
@@ -1125,9 +1158,9 @@ mod tests {
     fn total_row_does_not_fold() {
         let arena = Bump::new();
         let (_ctx, mut view) = tree_view(&arena, TREE_LEDGER);
-        view.update(BalanceMessage::ToggleTree);
+        view.update(BalanceMessage::ToggleTree, PLAIN);
         view.nav.select_item(0); // (total)
-        view.update(BalanceMessage::ToggleFold);
+        view.update(BalanceMessage::ToggleFold, PLAIN);
         assert!(view.folded.is_empty());
         assert_eq!(view.rows.len(), 8);
     }
@@ -1137,7 +1170,7 @@ mod tests {
         let arena = Bump::new();
         let (_ctx, mut view) = tree_view(&arena, TREE_LEDGER);
         view.nav.select_item(0); // (total)
-        let action = view.update(BalanceMessage::OpenRegister);
+        let action = view.update(BalanceMessage::OpenRegister, PLAIN);
         assert_matches!(
             action,
             Some(BalanceAction::OpenRegister {
@@ -1161,7 +1194,7 @@ mod tests {
         let (_ctx, mut view) = tree_view(&arena, TREE_LEDGER);
         let checking = view.rows[1].amount.clone();
         let cash = view.rows[2].amount.clone();
-        view.update(BalanceMessage::ToggleTree);
+        view.update(BalanceMessage::ToggleTree, PLAIN);
         assert_eq!(view.mode, DisplayMode::Tree);
         assert_eq!(
             full_names(&view),
@@ -1187,7 +1220,7 @@ mod tests {
         assert_eq!(view.rows[3].depth, 3);
         assert!(!view.rows[3].has_children);
         assert_eq!(view.rows[1].amount, checking + cash);
-        view.update(BalanceMessage::ToggleTree);
+        view.update(BalanceMessage::ToggleTree, PLAIN);
         assert_eq!(view.mode, DisplayMode::Flat);
         assert_eq!(view.rows.len(), 5);
     }
@@ -1196,16 +1229,16 @@ mod tests {
     fn toggle_fold_hides_selected_subtree() {
         let arena = Bump::new();
         let (_ctx, mut view) = tree_view(&arena, TREE_LEDGER);
-        view.update(BalanceMessage::ToggleTree);
+        view.update(BalanceMessage::ToggleTree, PLAIN);
         view.nav.select_item(1); // Assets
-        view.update(BalanceMessage::ToggleFold);
+        view.update(BalanceMessage::ToggleFold, PLAIN);
         assert_eq!(
             full_names(&view),
             ["(total)", "Assets", "Equity", "Expenses", "Expenses:Food"]
         );
         assert!(view.rows[1].folded);
         assert_eq!(selected(&view), Some(1));
-        view.update(BalanceMessage::ToggleFold);
+        view.update(BalanceMessage::ToggleFold, PLAIN);
         assert!(!view.rows[1].folded);
         assert_eq!(view.rows.len(), 8);
     }
@@ -1214,14 +1247,14 @@ mod tests {
     fn toggle_fold_all_collapses_then_expands() {
         let arena = Bump::new();
         let (_ctx, mut view) = tree_view(&arena, TREE_LEDGER);
-        view.update(BalanceMessage::ToggleTree);
-        view.update(BalanceMessage::ToggleFoldAll);
+        view.update(BalanceMessage::ToggleTree, PLAIN);
+        view.update(BalanceMessage::ToggleFoldAll, PLAIN);
         // The total survives fold-all: it is not one of the foldable nodes.
         assert_eq!(
             full_names(&view),
             ["(total)", "Assets", "Equity", "Expenses"]
         );
-        view.update(BalanceMessage::ToggleFoldAll);
+        view.update(BalanceMessage::ToggleFoldAll, PLAIN);
         assert_eq!(view.rows.len(), 8);
     }
 
@@ -1229,9 +1262,9 @@ mod tests {
     fn tree_open_register_drills_into_subtree() {
         let arena = Bump::new();
         let (_ctx, mut view) = tree_view(&arena, TREE_LEDGER);
-        view.update(BalanceMessage::ToggleTree);
+        view.update(BalanceMessage::ToggleTree, PLAIN);
         view.nav.select_item(1); // Assets
-        let action = view.update(BalanceMessage::OpenRegister);
+        let action = view.update(BalanceMessage::OpenRegister, PLAIN);
         assert_matches!(
             action,
             Some(BalanceAction::OpenRegister { scope: RegisterScope::Subtree(agg) }) if agg.as_str() == "Assets"
@@ -1243,7 +1276,7 @@ mod tests {
         let arena = Bump::new();
         let (_ctx, mut view) = tree_view(&arena, TREE_LEDGER);
         view.nav.select_item(2); // Assets:Cash
-        let action = view.update(BalanceMessage::OpenRegister);
+        let action = view.update(BalanceMessage::OpenRegister, PLAIN);
         assert_matches!(
             action,
             Some(BalanceAction::OpenRegister { scope: RegisterScope::Single(account) }) if account.as_str() == "Assets:Cash"
@@ -1254,20 +1287,20 @@ mod tests {
     fn open_register_with_no_selection_is_none() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, &[]);
-        assert_matches!(view.update(BalanceMessage::OpenRegister), None);
+        assert_matches!(view.update(BalanceMessage::OpenRegister, PLAIN), None);
     }
 
     #[test]
     fn tree_state_survives_snapshot_restore() {
         let arena = Bump::new();
         let (_ctx, mut view) = tree_view(&arena, TREE_LEDGER);
-        view.update(BalanceMessage::ToggleTree);
+        view.update(BalanceMessage::ToggleTree, PLAIN);
         view.nav.select_item(1); // Assets
-        view.update(BalanceMessage::ToggleFold); // fold Assets
+        view.update(BalanceMessage::ToggleFold, PLAIN); // fold Assets
         let snapshot = view.snapshot();
 
         let (_ctx2, mut view2) = tree_view(&arena, TREE_LEDGER);
-        view2.restore(&snapshot);
+        view2.restore(&snapshot, PLAIN);
         assert_eq!(view2.mode, DisplayMode::Tree);
         assert_eq!(
             full_names(&view2),
@@ -1358,7 +1391,7 @@ mod tests {
     fn key_incremental_search_captures_editing_keys() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartModal));
+        view.update(BalanceMessage::Search(SearchMessage::StartModal), PLAIN);
         assert_eq!(
             view.key_to_message(key(KeyCode::Char('j'))),
             Some(BalanceMessage::Search(SearchMessage::Push('j')))
@@ -1386,9 +1419,9 @@ mod tests {
     fn key_fixed_search_intercepts_only_its_controls() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartModal));
-        view.update(BalanceMessage::Search(SearchMessage::Push('a')));
-        view.update(BalanceMessage::Search(SearchMessage::Submit)); // fixed
+        view.update(BalanceMessage::Search(SearchMessage::StartModal), PLAIN);
+        view.update(BalanceMessage::Search(SearchMessage::Push('a')), PLAIN);
+        view.update(BalanceMessage::Search(SearchMessage::Submit), PLAIN); // fixed
         assert_eq!(
             view.key_to_message(key(KeyCode::Char('n'))),
             Some(BalanceMessage::Search(SearchMessage::Next))
@@ -1418,9 +1451,10 @@ mod tests {
     fn key_interactive_search_captures_keys() {
         let arena = Bump::new();
         let (_ctx, mut view) = view_from_names(&arena, ACCOUNTS);
-        view.update(BalanceMessage::Search(SearchMessage::StartInteractive(
-            SearchDirection::Forward,
-        )));
+        view.update(
+            BalanceMessage::Search(SearchMessage::StartInteractive(SearchDirection::Forward)),
+            PLAIN,
+        );
         assert_eq!(
             view.key_to_message(key(KeyCode::Char('j'))),
             Some(BalanceMessage::Search(SearchMessage::Push('j')))

@@ -28,6 +28,7 @@ use okane_core::{load, report};
 use crate::format;
 use crate::import;
 use crate::ui;
+use crate::ui::migemo::Migemo;
 
 #[derive(thiserror::Error, Debug)]
 #[error("invalid flag: {0}")]
@@ -375,7 +376,21 @@ impl BalanceCmd {
 #[derive(Debug)]
 pub struct UiCmd {
     eval_options: EvalOptions,
+    /// Romaji search through migemo, if a dictionary is given.
+    migemo: Option<MigemoOptions>,
     source: PathBuf,
+}
+
+/// How `ui` searches by romaji: `--migemo-dict` and its companion flags.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigemoOptions {
+    /// The dictionary search queries are expanded with.
+    dict: PathBuf,
+    /// Whether to refuse a malformed dictionary (`--migemo-strict`).
+    strict: bool,
+    /// Whether the search starts in migemo mode rather than regex mode
+    /// (`--migemo`).
+    enabled: bool,
 }
 
 impl UiCmd {
@@ -383,10 +398,23 @@ impl UiCmd {
         // All report data is built inside `run_ui`: its session loop resets
         // the arena on reload (`r` / `F5`), which requires that nothing out
         // here borrows it.
-        let config = ui::report::SessionConfig::new(
+        let mut config = ui::report::SessionConfig::new(
             load::new_loader(self.source.clone()),
             self.eval_options.to_query_options(),
         );
+        // The dictionary loads while the ledger does; `run_ui` waits for it
+        // before taking over the terminal, so a load error is reported on the
+        // normal one.
+        // Loaded even when the search starts in regex mode, so `M-m` can
+        // switch to it.
+        if let Some(MigemoOptions {
+            dict,
+            strict,
+            enabled,
+        }) = self.migemo
+        {
+            config = config.with_migemo(Migemo::spawn_load(dict, strict), enabled);
+        }
         let mut arena = Bump::new();
         ui::report::run_ui(&mut arena, self.source.display().to_string(), &config)
             .context("failed to run TUI")

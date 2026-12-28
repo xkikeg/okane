@@ -7,11 +7,136 @@
 //! to [`SearchMessage`]s, and moves the screen's [`TableNav`] selection over
 //! any rows implementing [`Searchable`].
 
+use std::borrow::Cow;
+
 use crossterm::event::{KeyCode, KeyEvent};
 use regex::{Regex, RegexBuilder};
 
 use crate::ui::keys::is_ctrl;
+use crate::ui::migemo::{Migemo, MigemoError};
 use crate::ui::table::TableNav;
+
+/// How the text typed in the search bar becomes the regex the rows are matched
+/// against.
+///
+/// Without migemo (no `--migemo-dict`) the pattern is the regex, exactly as
+/// typed. With it, the search is in one of two [`SearchSyntax`]es, which
+/// `M-m` switches between: [`SearchSyntax::Migemo`] expands the pattern
+/// through migemo first, so `ginkou` matches the accounts written 銀行 (the
+/// typed text is still in migemo's output as one alternative, so plain ASCII
+/// searching keeps working), while [`SearchSyntax::Regex`] leaves it a regex,
+/// which migemo would escape.
+///
+/// The translator holds no state of its own: which syntax a pattern is read
+/// in is the session's, kept on [`App`](super::app::App) across both screens
+/// and reloads, and handed to every translation in a [`SearchContext`].
+#[derive(Debug, Default)]
+pub struct Translator {
+    migemo: Option<Migemo>,
+}
+
+/// What a search takes from the session to turn a typed pattern into the
+/// regex the rows are matched against.
+#[derive(Debug, Clone, Copy)]
+pub struct SearchContext<'a> {
+    pub translator: &'a Translator,
+    /// The syntax the pattern is read in.
+    pub syntax: SearchSyntax,
+}
+
+impl SearchContext<'_> {
+    /// The regex `input` stands for.
+    fn to_regex<'i>(self, input: &'i str) -> Result<Cow<'i, str>, SearchError> {
+        self.translator.to_regex(input, self.syntax)
+    }
+}
+
+/// What a search pattern is read as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchSyntax {
+    /// Romaji, expanded through migemo.
+    Migemo,
+    /// A regex, as typed.
+    Regex,
+}
+
+impl SearchSyntax {
+    /// Tag before the search prompt.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            SearchSyntax::Migemo => "[migemo]",
+            SearchSyntax::Regex => "[regex]",
+        }
+    }
+
+    /// The other syntax, which `M-m` switches to.
+    pub fn toggled(self) -> Self {
+        match self {
+            SearchSyntax::Migemo => SearchSyntax::Regex,
+            SearchSyntax::Regex => SearchSyntax::Migemo,
+        }
+    }
+}
+
+impl Translator {
+    /// Plain regex search, for a session without migemo.
+    pub const PLAIN: &'static Translator = &Translator { migemo: None };
+
+    /// Expands through `migemo` when a pattern is read as
+    /// [`SearchSyntax::Migemo`].
+    pub fn migemo(migemo: Migemo) -> Self {
+        Self {
+            migemo: Some(migemo),
+        }
+    }
+
+    /// Whether there is a choice of syntax at all: without migemo every
+    /// pattern is a regex.
+    pub fn has_migemo(&self) -> bool {
+        self.migemo.is_some()
+    }
+
+    /// The regex `input` stands for when read in `syntax`. Without migemo,
+    /// [`SearchSyntax::Migemo`] reads it as a regex too.
+    fn to_regex<'a>(
+        &self,
+        input: &'a str,
+        syntax: SearchSyntax,
+    ) -> Result<Cow<'a, str>, SearchError> {
+        match (&self.migemo, syntax) {
+            (Some(migemo), SearchSyntax::Migemo) => Ok(Cow::Owned(migemo.query(input)?)),
+            _ => Ok(Cow::Borrowed(input)),
+        }
+    }
+
+    /// Waits for whatever the translation still has to load, so that a load
+    /// error can be reported before the UI starts.
+    pub fn wait(&self) -> Result<(), MigemoError> {
+        match &self.migemo {
+            None => Ok(()),
+            Some(migemo) => migemo.wait().map(|_| ()),
+        }
+    }
+}
+
+/// Why the typed pattern produced no matches to show.
+#[derive(thiserror::Error, Debug)]
+pub enum SearchError {
+    #[error("invalid regex: {0}")]
+    Regex(#[from] regex::Error),
+    #[error("migemo failed: {0}")]
+    Migemo(#[from] MigemoError),
+}
+
+impl SearchError {
+    /// Short tag for the search bar, which has one line to say what went wrong.
+    pub(super) fn label(&self) -> &'static str {
+        match self {
+            SearchError::Regex(_) => "[invalid regex]",
+            SearchError::Migemo(err) => err.label(),
+        }
+    }
+}
 
 /// A table row the search can match against.
 pub trait Searchable {
@@ -100,26 +225,34 @@ impl SearchMatch {
         Some(rows[idx])
     }
 
-    /// Computes matching row indices for `input` as a case-insensitive regex.
-    /// Returns `None` for empty input, `Err` for an invalid pattern.
-    pub fn compute<T: Searchable>(input: &str, rows: &[T]) -> Option<Result<Self, regex::Error>> {
+    /// Computes matching row indices for `input`, translated through `cx` and
+    /// compiled as a case-insensitive regex. Returns `None` for empty
+    /// input, `Err` for a pattern that cannot be built.
+    pub fn compute<T: Searchable>(
+        input: &str,
+        rows: &[T],
+        cx: SearchContext<'_>,
+    ) -> Option<Result<Self, SearchError>> {
         if input.is_empty() {
             return None;
         }
-        Some(
-            RegexBuilder::new(input)
-                .case_insensitive(true)
-                .build()
-                .map(|re| {
-                    Self(
-                        rows.iter()
-                            .enumerate()
-                            .filter(|(_, row)| row.is_match(&re))
-                            .map(|(i, _)| i)
-                            .collect(),
-                    )
-                }),
-        )
+        Some(Self::compute_nonempty(input, rows, cx))
+    }
+
+    fn compute_nonempty<T: Searchable>(
+        input: &str,
+        rows: &[T],
+        cx: SearchContext<'_>,
+    ) -> Result<Self, SearchError> {
+        let pattern = cx.to_regex(input)?;
+        let re = RegexBuilder::new(&pattern).case_insensitive(true).build()?;
+        Ok(Self(
+            rows.iter()
+                .enumerate()
+                .filter(|(_, row)| row.is_match(&re))
+                .map(|(i, _)| i)
+                .collect(),
+        ))
     }
 
     /// Row index of the next/previous match relative to `current` (wrapping).
@@ -145,18 +278,18 @@ impl SearchMatch {
 
 /// An active search: what is searched for, and what it matched.
 ///
-/// Not `PartialEq` because `regex::Error` doesn't implement it — tests inspect
+/// Not `PartialEq` because [`SearchError`] doesn't implement it — tests inspect
 /// the individual fields.
 #[derive(Debug)]
 pub struct Search {
     pub intent: SearchIntent,
     /// `None` when `input` is empty; `Ok` with matching row indices; `Err` when
-    /// the pattern fails to compile as a regex.
-    pub matches: Option<Result<SearchMatch, regex::Error>>,
+    /// the pattern cannot be turned into a regex.
+    pub matches: Option<Result<SearchMatch, SearchError>>,
 }
 
 impl Search {
-    pub(super) fn err(&self) -> Option<&regex::Error> {
+    pub(super) fn err(&self) -> Option<&SearchError> {
         self.matches.as_ref()?.as_ref().err()
     }
     pub(super) fn matched_rows(&self) -> &[usize] {
@@ -223,7 +356,7 @@ pub struct SearchState {
 
 impl SearchState {
     /// A state with no active search, remembering `last` as the history.
-    pub fn with_last(last: String) -> Self {
+    pub fn new(last: String) -> Self {
         Self { active: None, last }
     }
 
@@ -281,8 +414,15 @@ impl SearchState {
         }
     }
 
-    /// Applies a [`SearchMessage`], moving `nav` over `rows`.
-    pub fn update<T: Searchable>(&mut self, msg: SearchMessage, nav: &mut TableNav, rows: &[T]) {
+    /// Applies a [`SearchMessage`], moving `nav` over `rows`, which patterns
+    /// are matched against as translated through `cx`.
+    pub fn update<T: Searchable>(
+        &mut self,
+        msg: SearchMessage,
+        nav: &mut TableNav,
+        rows: &[T],
+        cx: SearchContext<'_>,
+    ) {
         match msg {
             SearchMessage::StartModal => self.start(
                 SearchMode::Modal(SearchPhase::Incremental),
@@ -295,14 +435,14 @@ impl SearchState {
                     search.intent.input.push(c);
                     search.intent.no_previous = false;
                 }
-                self.recompute(nav, rows);
+                self.recompute(nav, rows, cx);
             }
             SearchMessage::Pop => {
                 if let Some(search) = self.active.as_mut() {
                     search.intent.input.pop();
                     search.intent.no_previous = false;
                 }
-                self.recompute(nav, rows);
+                self.recompute(nav, rows, cx);
             }
             SearchMessage::Submit => self.submit(),
             SearchMessage::Cancel => {
@@ -312,8 +452,8 @@ impl SearchState {
                 }
             }
             SearchMessage::Close => self.active = None,
-            SearchMessage::Next => self.step_or_recall(SearchDirection::Forward, nav, rows),
-            SearchMessage::Prev => self.step_or_recall(SearchDirection::Backward, nav, rows),
+            SearchMessage::Next => self.step_or_recall(SearchDirection::Forward, nav, rows, cx),
+            SearchMessage::Prev => self.step_or_recall(SearchDirection::Backward, nav, rows, cx),
         }
     }
 
@@ -371,6 +511,7 @@ impl SearchState {
         dir: SearchDirection,
         nav: &mut TableNav,
         rows: &[T],
+        cx: SearchContext<'_>,
     ) {
         let Some(search) = &mut self.active else {
             return;
@@ -383,7 +524,7 @@ impl SearchState {
             // waits for input.
             search.intent.input = self.last.clone();
             search.intent.no_previous = self.last.is_empty();
-            self.recompute(nav, rows);
+            self.recompute(nav, rows, cx);
             return;
         }
         // Moves the selection to the next/previous match (wrapping). No-op
@@ -403,7 +544,12 @@ impl SearchState {
     /// Modal searches always jump relative to the fixed origin; interactive
     /// searches jump relative to the current point, mirroring isearch. No-op
     /// when no search is active.
-    pub fn recompute<T: Searchable>(&mut self, nav: &mut TableNav, rows: &[T]) {
+    pub fn recompute<T: Searchable>(
+        &mut self,
+        nav: &mut TableNav,
+        rows: &[T],
+        cx: SearchContext<'_>,
+    ) {
         let Some(search) = self.active.as_mut() else {
             return;
         };
@@ -413,7 +559,7 @@ impl SearchState {
             SearchMode::Modal(_) => origin,
             SearchMode::Interactive => nav.selected_item().unwrap_or(origin),
         };
-        let matches = SearchMatch::compute(&intent.input, rows);
+        let matches = SearchMatch::compute(&intent.input, rows, cx);
         let jump = match &matches {
             Some(Ok(m)) => m.first_match(reference, intent.dir),
             _ => None,
@@ -437,12 +583,13 @@ impl SearchState {
         intent: Option<&SearchIntent>,
         last: &str,
         rows: &[T],
+        cx: SearchContext<'_>,
     ) {
         self.last = last.to_owned();
         self.active = intent.map(|intent| {
             let mut intent = intent.clone();
             intent.origin = intent.origin.min(rows.len().saturating_sub(1));
-            let matches = SearchMatch::compute(&intent.input, rows);
+            let matches = SearchMatch::compute(&intent.input, rows, cx);
             Search { intent, matches }
         });
     }
@@ -454,6 +601,12 @@ mod tests {
 
     use assert_matches::assert_matches;
     use crossterm::event::KeyModifiers;
+
+    /// Plain-regex search, as without migemo.
+    const PLAIN: SearchContext<'static> = SearchContext {
+        translator: Translator::PLAIN,
+        syntax: SearchSyntax::Regex,
+    };
 
     impl Searchable for &str {
         fn is_match(&self, re: &Regex) -> bool {
@@ -479,9 +632,53 @@ mod tests {
     #[test]
     fn compute_matches_classifies_input() {
         let rows: &[&str] = &["Assets", "Income"];
-        assert_matches!(SearchMatch::compute("", rows), None);
-        assert_matches!(SearchMatch::compute("assets", rows), Some(Ok(m)) if m.rows() == [0]);
-        assert_matches!(SearchMatch::compute("[", rows), Some(Err(_)));
+        assert_matches!(SearchMatch::compute("", rows, PLAIN), None);
+        assert_matches!(
+            SearchMatch::compute("assets", rows, PLAIN),
+            Some(Ok(m)) if m.rows() == [0]
+        );
+        assert_matches!(
+            SearchMatch::compute("[", rows, PLAIN),
+            Some(Err(SearchError::Regex(_)))
+        );
+    }
+
+    fn migemo_translator() -> Translator {
+        Translator::migemo(crate::ui::migemo::tests::tiny_dict())
+    }
+
+    /// What migemo expands is what the rows are matched against: romaji
+    /// reaches the Japanese, and the typed text itself still matches.
+    #[test]
+    fn compute_matches_through_migemo() {
+        let rows: &[&str] = &["資産:銀行", "資産:現金", "Assets:Ginkou"];
+        let translator = migemo_translator();
+        let migemo = SearchContext {
+            translator: &translator,
+            syntax: SearchSyntax::Migemo,
+        };
+        assert_matches!(
+            SearchMatch::compute("ginkou", rows, migemo),
+            Some(Ok(m)) if m.rows() == [0, 2]
+        );
+        // Read as a regex, the same query is only the ASCII it spells...
+        let regex = SearchContext {
+            syntax: SearchSyntax::Regex,
+            ..migemo
+        };
+        assert_matches!(
+            SearchMatch::compute("ginkou", rows, regex),
+            Some(Ok(m)) if m.rows() == [2]
+        );
+        // ...as it is without migemo, whatever the syntax.
+        let plain = SearchContext {
+            syntax: SearchSyntax::Migemo,
+            ..PLAIN
+        };
+        assert_matches!(
+            SearchMatch::compute("ginkou", rows, plain),
+            Some(Ok(m)) if m.rows() == [2]
+        );
     }
 
     fn key(code: KeyCode) -> KeyEvent {
@@ -518,7 +715,12 @@ mod tests {
     fn incremental_search_swallows_unmapped_keys() {
         let mut state = SearchState::default();
         let rows: &[&str] = &[];
-        state.update(SearchMessage::StartModal, &mut TableNav::new(0), rows);
+        state.update(
+            SearchMessage::StartModal,
+            &mut TableNav::new(0),
+            rows,
+            PLAIN,
+        );
         assert_eq!(state.key_to_message(key(KeyCode::Down)), SearchKey::Swallow);
         assert_eq!(
             state.key_to_message(key(KeyCode::Char('j'))),
@@ -534,15 +736,51 @@ mod tests {
         let mut nav = TableNav::new(rows.len());
         nav.select_item(1);
         let mut state = SearchState::default();
-        state.update(SearchMessage::StartModal, &mut nav, rows);
-        state.update(SearchMessage::Push('['), &mut nav, rows);
-        state.update(SearchMessage::Submit, &mut nav, rows);
+        state.update(SearchMessage::StartModal, &mut nav, rows, PLAIN);
+        state.update(SearchMessage::Push('['), &mut nav, rows, PLAIN);
+        state.update(SearchMessage::Submit, &mut nav, rows, PLAIN);
         let search = state.active.as_ref().expect("still searching");
         assert_eq!(search.intent.mode, SearchMode::Modal(SearchPhase::Fixed));
         assert_matches!(search.err(), Some(_));
 
-        state.update(SearchMessage::Next, &mut nav, rows);
-        state.update(SearchMessage::Prev, &mut nav, rows);
+        state.update(SearchMessage::Next, &mut nav, rows, PLAIN);
+        state.update(SearchMessage::Prev, &mut nav, rows, PLAIN);
         assert_eq!(nav.selected_item(), Some(1));
+    }
+
+    /// Recomputing, as `App` does when `M-m` switches the session's syntax,
+    /// matches the pattern again in the new syntax.
+    #[test]
+    fn recompute_matches_again_in_the_new_syntax() {
+        let rows: &[&str] = &["資産:銀行", "Assets:Ginkou", "a.b", "axb"];
+        let translator = migemo_translator();
+        let migemo = SearchContext {
+            translator: &translator,
+            syntax: SearchSyntax::Migemo,
+        };
+        let regex = SearchContext {
+            syntax: SearchSyntax::Regex,
+            ..migemo
+        };
+        let mut nav = TableNav::new(rows.len());
+
+        let mut state = SearchState::default();
+        state.update(SearchMessage::StartModal, &mut nav, rows, migemo);
+        for c in "ginkou".chars() {
+            state.update(SearchMessage::Push(c), &mut nav, rows, migemo);
+        }
+        assert_eq!(state.active.as_ref().unwrap().matched_rows(), [0, 1]);
+        state.recompute(&mut nav, rows, regex);
+        assert_eq!(state.active.as_ref().unwrap().matched_rows(), [1]);
+
+        // A regex is a regex again: migemo would have escaped the dot.
+        let mut state = SearchState::default();
+        state.update(SearchMessage::StartModal, &mut nav, rows, regex);
+        for c in "a.b".chars() {
+            state.update(SearchMessage::Push(c), &mut nav, rows, regex);
+        }
+        assert_eq!(state.active.as_ref().unwrap().matched_rows(), [2, 3]);
+        state.recompute(&mut nav, rows, migemo);
+        assert_eq!(state.active.as_ref().unwrap().matched_rows(), [2]);
     }
 }

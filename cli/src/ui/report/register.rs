@@ -13,7 +13,9 @@ use crate::ui::table::{NavCommand, TableNav, key_to_nav};
 
 use super::balance::TOTAL_LABEL;
 use super::render::amount_line_count;
-use super::search::{SearchIntent, SearchKey, SearchMessage, SearchState, Searchable};
+use super::search::{
+    SearchContext, SearchIntent, SearchKey, SearchMessage, SearchState, Searchable,
+};
 
 /// What a register drill-in from the balance screen should match.
 #[derive(Debug, Clone, Copy)]
@@ -156,17 +158,28 @@ impl<'ctx> RegisterView<'ctx> {
 
     /// Applies a [`RegisterMessage`], returning a [`RegisterAction`] for the
     /// cross-screen transitions the view cannot perform itself.
-    pub(super) fn update(&mut self, msg: RegisterMessage) -> Option<RegisterAction> {
+    /// Search patterns are translated through `cx`, the session's.
+    pub(super) fn update(
+        &mut self,
+        msg: RegisterMessage,
+        cx: SearchContext<'_>,
+    ) -> Option<RegisterAction> {
         match msg {
             RegisterMessage::Nav(cmd) => {
                 self.search.end_interactive();
                 self.nav.apply(cmd);
             }
-            RegisterMessage::Search(msg) => self.search.update(msg, &mut self.nav, &self.rows),
+            RegisterMessage::Search(msg) => self.search.update(msg, &mut self.nav, &self.rows, cx),
             RegisterMessage::EndSearch => self.search.end_interactive(),
             RegisterMessage::Leave => return Some(RegisterAction::Leave),
         }
         None
+    }
+
+    /// Matches the active search again, as after the session switched its
+    /// syntax.
+    pub(super) fn recompute_search(&mut self, cx: SearchContext<'_>) {
+        self.search.recompute(&mut self.nav, &self.rows, cx);
     }
 
     /// Translates a key event into a [`RegisterMessage`]. The editing search
@@ -253,6 +266,7 @@ impl RegisterSnapshot {
 
 #[cfg(test)]
 mod tests {
+    use super::super::search::{SearchSyntax, Translator};
     use super::*;
 
     use bumpalo::Bump;
@@ -260,6 +274,12 @@ mod tests {
 
     use super::super::search::SearchDirection;
     use super::super::testing::make_account;
+
+    /// Plain-regex search, as without migemo.
+    const PLAIN: SearchContext<'static> = SearchContext {
+        translator: Translator::PLAIN,
+        syntax: SearchSyntax::Regex,
+    };
 
     /// A register view for `account` with `n` one-line rows, cursor on the last.
     fn register_view<'ctx>(account: Account<'ctx>, n: usize) -> RegisterView<'ctx> {
@@ -295,13 +315,16 @@ mod tests {
         let arena = Bump::new();
         let (_ctx, account) = make_account(&arena, "Assets:A");
         let mut view = register_view(account, 3);
-        view.update(RegisterMessage::Nav(NavCommand::First));
+        view.update(RegisterMessage::Nav(NavCommand::First), PLAIN);
         assert_eq!(view.nav.selected_row(), 0);
-        assert_eq!(view.update(RegisterMessage::Nav(NavCommand::Up)), None);
+        assert_eq!(
+            view.update(RegisterMessage::Nav(NavCommand::Up), PLAIN),
+            None
+        );
         assert_eq!(view.nav.selected_row(), 0);
-        view.update(RegisterMessage::Nav(NavCommand::Down));
+        view.update(RegisterMessage::Nav(NavCommand::Down), PLAIN);
         assert_eq!(view.nav.selected_row(), 1);
-        view.update(RegisterMessage::Nav(NavCommand::Last));
+        view.update(RegisterMessage::Nav(NavCommand::Last), PLAIN);
         assert_eq!(view.nav.selected_row(), 2);
     }
 
@@ -311,7 +334,7 @@ mod tests {
         let (_ctx, account) = make_account(&arena, "Assets:A");
         let mut view = register_view(account, 1);
         assert_eq!(
-            view.update(RegisterMessage::Leave),
+            view.update(RegisterMessage::Leave, PLAIN),
             Some(RegisterAction::Leave)
         );
     }
@@ -350,7 +373,7 @@ mod tests {
         let arena = Bump::new();
         let (_ctx, account) = make_account(&arena, "Assets:A");
         let mut view = view_of(account, ENTRIES);
-        view.update(RegisterMessage::Search(SearchMessage::StartModal));
+        view.update(RegisterMessage::Search(SearchMessage::StartModal), PLAIN);
         assert_eq!(view.key_to_message(key(KeyCode::Down)), None);
         assert_eq!(view.key_to_message(key(KeyCode::PageDown)), None);
     }
@@ -390,7 +413,7 @@ mod tests {
     /// Types `pattern` into the open search.
     fn type_in(view: &mut RegisterView<'_>, pattern: &str) {
         for c in pattern.chars() {
-            view.update(RegisterMessage::Search(SearchMessage::Push(c)));
+            view.update(RegisterMessage::Search(SearchMessage::Push(c)), PLAIN);
         }
     }
 
@@ -403,7 +426,7 @@ mod tests {
         let arena = Bump::new();
         let (_ctx, account) = make_account(&arena, "Assets:A");
         let mut view = view_of(account, ENTRIES);
-        view.update(RegisterMessage::Search(SearchMessage::StartModal));
+        view.update(RegisterMessage::Search(SearchMessage::StartModal), PLAIN);
         type_in(&mut view, "grocery");
         assert_eq!(matched(&view), [0, 2]);
         // Modal search jumps forward from the origin (the last entry), wrapping.
@@ -415,12 +438,12 @@ mod tests {
         let arena = Bump::new();
         let (_ctx, account) = make_account(&arena, "Assets:A");
         let mut view = view_of(account, ENTRIES);
-        view.update(RegisterMessage::Search(SearchMessage::StartModal));
+        view.update(RegisterMessage::Search(SearchMessage::StartModal), PLAIN);
         type_in(&mut view, "2024-03");
         assert_eq!(matched(&view), [2, 3]);
         // `^` anchors to each field on its own.
-        view.update(RegisterMessage::Search(SearchMessage::Cancel));
-        view.update(RegisterMessage::Search(SearchMessage::StartModal));
+        view.update(RegisterMessage::Search(SearchMessage::Cancel), PLAIN);
+        view.update(RegisterMessage::Search(SearchMessage::StartModal), PLAIN);
         type_in(&mut view, "^s");
         assert_eq!(matched(&view), [1]);
     }
@@ -430,21 +453,21 @@ mod tests {
         let arena = Bump::new();
         let (_ctx, account) = make_account(&arena, "Assets:A");
         let mut view = view_of(account, ENTRIES);
-        view.update(RegisterMessage::Search(SearchMessage::StartModal));
+        view.update(RegisterMessage::Search(SearchMessage::StartModal), PLAIN);
         type_in(&mut view, "grocery");
-        view.update(RegisterMessage::Search(SearchMessage::Submit));
+        view.update(RegisterMessage::Search(SearchMessage::Submit), PLAIN);
         assert_eq!(
             view.key_to_message(key(KeyCode::Char('n'))),
             Some(RegisterMessage::Search(SearchMessage::Next))
         );
-        view.update(RegisterMessage::Search(SearchMessage::Next));
+        view.update(RegisterMessage::Search(SearchMessage::Next), PLAIN);
         assert_eq!(view.nav.selected_item(), Some(2));
         // Esc ends the search first; only the next Esc leaves the register.
         assert_eq!(
             view.key_to_message(key(KeyCode::Esc)),
             Some(RegisterMessage::Search(SearchMessage::Close))
         );
-        view.update(RegisterMessage::Search(SearchMessage::Close));
+        view.update(RegisterMessage::Search(SearchMessage::Close), PLAIN);
         assert_eq!(
             view.key_to_message(key(KeyCode::Esc)),
             Some(RegisterMessage::Leave)
@@ -457,7 +480,7 @@ mod tests {
         let arena = Bump::new();
         let (_ctx, account) = make_account(&arena, "Assets:A");
         let mut view = view_of(account, ENTRIES);
-        view.update(RegisterMessage::Search(SearchMessage::StartModal));
+        view.update(RegisterMessage::Search(SearchMessage::StartModal), PLAIN);
         for c in ['q', 'j', 'r'] {
             assert_eq!(
                 view.key_to_message(key(KeyCode::Char(c))),
@@ -471,16 +494,17 @@ mod tests {
         let arena = Bump::new();
         let (_ctx, account) = make_account(&arena, "Assets:A");
         let mut view = view_of(account, ENTRIES);
-        view.update(RegisterMessage::Search(SearchMessage::StartInteractive(
-            SearchDirection::Backward,
-        )));
+        view.update(
+            RegisterMessage::Search(SearchMessage::StartInteractive(SearchDirection::Backward)),
+            PLAIN,
+        );
         type_in(&mut view, "salary");
         assert_eq!(view.nav.selected_item(), Some(1));
         assert_eq!(
             view.key_to_message(key(KeyCode::Enter)),
             Some(RegisterMessage::EndSearch)
         );
-        view.update(RegisterMessage::EndSearch);
+        view.update(RegisterMessage::EndSearch, PLAIN);
         assert!(view.search.active.is_none());
         assert_eq!(view.nav.selected_item(), Some(1));
         assert_eq!(&view.search.last, "salary");
@@ -491,7 +515,7 @@ mod tests {
         let arena = Bump::new();
         let (_ctx, account) = make_account(&arena, "Assets:A");
         let mut view = view_of(account, ENTRIES);
-        view.update(RegisterMessage::Search(SearchMessage::StartModal));
+        view.update(RegisterMessage::Search(SearchMessage::StartModal), PLAIN);
         type_in(&mut view, "rent");
         let snapshot = RegisterSnapshot::capture(&view);
         assert_eq!(snapshot.search().map(|i| i.input.as_str()), Some("rent"));
