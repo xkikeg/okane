@@ -1,0 +1,10 @@
+error: already registered account alias: Food
+  --> okane/testdata/error/occupied_account_alias.ledger:9:11
+   |
+ 6 | account Expenses:Grocery
+ 7 |     note used only for groceries
+ 8 |     alias Grocery
+ 9 |     alias Food
+   |           ^^^^ already used as an account name or alias
+10 |     ; this comment is not a part of the alias.
+   |

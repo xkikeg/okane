@@ -1,0 +1,10 @@
+error: already registered commodity alias: 円
+  --> okane/testdata/error/occupied_commodity_alias.ledger:10:11
+   |
+ 7 | commodity CNY
+ 8 |     note Chinese Yuan
+ 9 |     alias 元
+10 |     alias 円
+   |           ^^ already used as a commodity name or alias
+11 |     format 1,000.00 CNY
+   |

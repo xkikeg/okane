@@ -98,14 +98,19 @@ impl<'ctx> ProcessAccumulator<'ctx> {
 
 pub fn process_account<'ctx>(
     ctx: &mut ReportContext<'ctx>,
-    account: &syntax::AccountDeclaration<'_>,
+    account: &syntax::tracked::AccountDeclaration<'_>,
 ) -> Result<(), BookKeepError> {
     let canonical = ctx.accounts.ensure(&account.name);
     for ad in &account.details {
         if let syntax::AccountDetail::Alias(alias) = ad {
             ctx.accounts
-                .register_alias(alias, canonical)
-                .map_err(|_| BookKeepError::InvalidAccountAlias(alias.to_string()))?;
+                .register_alias(alias.as_undecorated(), canonical)
+                .map_err(|_| {
+                    BookKeepError::InvalidAccountAlias(
+                        alias.as_undecorated().to_string(),
+                        alias.span(),
+                    )
+                })?;
         }
     }
     Ok(())
@@ -113,15 +118,20 @@ pub fn process_account<'ctx>(
 
 fn process_commodity<'ctx>(
     ctx: &mut ReportContext<'ctx>,
-    commodity: &syntax::CommodityDeclaration<'_>,
+    commodity: &syntax::tracked::CommodityDeclaration<'_>,
 ) -> Result<(), BookKeepError> {
     let canonical = ctx.commodities.ensure(&commodity.name);
     // Aliases must be registered first, as format can use an alias declared after that.
     for cd in &commodity.details {
         if let syntax::CommodityDetail::Alias(alias) = cd {
             ctx.commodities
-                .register_alias(alias, canonical)
-                .map_err(|_| BookKeepError::InvalidCommodityAlias(alias.to_string()))?;
+                .register_alias(alias.as_undecorated(), canonical)
+                .map_err(|_| {
+                    BookKeepError::InvalidCommodityAlias(
+                        alias.as_undecorated().to_string(),
+                        alias.span(),
+                    )
+                })?;
         }
     }
     for cd in &commodity.details {
@@ -157,6 +167,8 @@ mod tests {
     use rstest::rstest;
 
     use super::super::account::{AccountAggregate, AccountTreeKey};
+
+    use crate::syntax::tracked::TrackedSpan;
 
     #[test]
     fn process_constructs_account_tree() {
@@ -237,9 +249,25 @@ mod tests {
     }
 
     #[test]
+    fn process_fails_on_occupied_account_alias() {
+        let input = "account Foo\n\naccount Bar\n    alias Baz\n    alias Foo  \n";
+
+        assert_eq!(
+            Err(BookKeepError::InvalidAccountAlias(
+                "Foo".to_string(),
+                TrackedSpan::new(49..52)
+            )),
+            process_str(input)
+        );
+    }
+
+    #[test]
     fn process_fails_on_occupied_commodity_alias() {
         assert_eq!(
-            Err(BookKeepError::InvalidCommodityAlias("Bar".to_string())),
+            Err(BookKeepError::InvalidCommodityAlias(
+                "Bar".to_string(),
+                TrackedSpan::new(38..41)
+            )),
             process_str("commodity Bar\ncommodity Foo\n    alias Bar\n")
         );
     }

@@ -1,4 +1,7 @@
-use crate::syntax;
+use crate::syntax::{
+    self,
+    decoration::{Decorated, Decoration},
+};
 
 use super::{character::line_ending_or_eof, expr, metadata};
 
@@ -7,7 +10,7 @@ use std::borrow::Cow;
 use winnow::{
     ModalParser, ModalResult, Parser,
     ascii::{space0, space1, till_line_ending},
-    combinator::{alt, cut_err, delimited, fail, opt, preceded, repeat, terminated, trace},
+    combinator::{alt, cut_err, delimited, fail, opt, peek, preceded, repeat, terminated, trace},
     error::{ContextError, ParserError, StrContext, StrContextValue},
     stream::{AsChar, Stream, StreamIsPartial},
     token::{literal, take_while},
@@ -20,11 +23,15 @@ pub(super) fn is_comment_prefix<C: AsChar>(c: C) -> bool {
 }
 
 /// Parses "account" directive.
-pub fn account_declaration<'i, I>(input: &mut I) -> ModalResult<syntax::AccountDeclaration<'i>>
+pub fn account_declaration<'i, Deco, I>(
+    input: &mut I,
+) -> ModalResult<syntax::AccountDeclaration<'i, Deco>>
 where
+    Deco: Decoration,
     I: Stream<Slice = &'i str>
         + StreamIsPartial
         + StreamIsPartial
+        + winnow::stream::Location
         + winnow::stream::Compare<&'static str>
         + winnow::stream::FindSlice<(char, char)>,
     <I as Stream>::Token: AsChar + Clone,
@@ -45,12 +52,7 @@ where
                 multiline_text((space1, take_while(1.., is_comment_prefix)))
                     .map(syntax::AccountDetail::Comment),
                 multiline_text((space1, literal("note"), space1)).map(syntax::AccountDetail::Note),
-                delimited(
-                    (space1, literal("alias"), space1),
-                    till_line_ending,
-                    line_ending_or_eof,
-                )
-                .map(|a: &str| syntax::AccountDetail::Alias(a.trim_end().into())),
+                alias.map(syntax::AccountDetail::Alias),
                 unknown_detail(
                     "detail of the account directive",
                     "comment, `note` or `alias`",
@@ -66,10 +68,14 @@ where
 }
 
 /// Parses "commodity" directive.
-pub fn commodity_declaration<'i, I>(input: &mut I) -> ModalResult<syntax::CommodityDeclaration<'i>>
+pub fn commodity_declaration<'i, Deco, I>(
+    input: &mut I,
+) -> ModalResult<syntax::CommodityDeclaration<'i, Deco>>
 where
+    Deco: Decoration,
     I: Stream<Slice = &'i str>
         + StreamIsPartial
+        + winnow::stream::Location
         + winnow::stream::Compare<&'static str>
         + winnow::stream::FindSlice<(char, char)>,
     <I as Stream>::Token: AsChar + Clone,
@@ -91,12 +97,7 @@ where
                     .map(syntax::CommodityDetail::Comment),
                 multiline_text((space1, literal("note"), space1))
                     .map(syntax::CommodityDetail::Note),
-                delimited(
-                    (space1, literal("alias"), space1),
-                    till_line_ending,
-                    line_ending_or_eof,
-                )
-                .map(|a: &str| syntax::CommodityDetail::Alias(a.trim_end().into())),
+                alias.map(syntax::CommodityDetail::Alias),
                 preceded(
                     (space1, literal("format"), space1),
                     cut_err(terminated(expr::amount, line_ending_or_eof))
@@ -117,6 +118,44 @@ where
             },
         )
         .parse_next(input)
+}
+
+/// Parses "alias" sub-directive, shared by "account" and "commodity" directives.
+fn alias<'i, Deco, I, E>(input: &mut I) -> winnow::Result<Decorated<Cow<'i, str>, Deco>, E>
+where
+    Deco: Decoration,
+    I: Stream<Slice = &'i str>
+        + StreamIsPartial
+        + winnow::stream::Location
+        + winnow::stream::Compare<&'static str>
+        + winnow::stream::FindSlice<(char, char)>,
+    <I as Stream>::Token: AsChar + Clone,
+    E: ParserError<I>,
+{
+    trace(
+        "directive::alias",
+        delimited(
+            (space1, literal("alias"), space1),
+            Deco::decorate_parser(trimmed_line.map(Cow::Borrowed)),
+            // trailing spaces are left by trimmed_line.
+            (till_line_ending, line_ending_or_eof),
+        ),
+    )
+    .parse_next(input)
+}
+
+/// Parses the text until the line ending, without consuming trailing spaces.
+fn trimmed_line<'i, I, E>(input: &mut I) -> winnow::Result<&'i str, E>
+where
+    I: Stream<Slice = &'i str>
+        + StreamIsPartial
+        + winnow::stream::Compare<&'static str>
+        + winnow::stream::FindSlice<(char, char)>,
+    <I as Stream>::Token: AsChar + Clone,
+    E: ParserError<I>,
+{
+    let line = peek(till_line_ending).parse_next(input)?;
+    Ok(input.next_slice(line.trim_end().len()))
 }
 
 /// Fails on any indented line, meant to be the last choice of the directive details.
@@ -265,7 +304,13 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse::testing::expect_parse_ok;
+    use crate::{
+        parse::testing::expect_parse_ok,
+        syntax::{
+            plain::Ident,
+            tracked::{Tracked, TrackedSpan},
+        },
+    };
 
     use indoc::indoc;
     use pretty_assertions::assert_eq;
@@ -282,7 +327,7 @@ mod tests {
             expect_parse_ok(account_declaration, input),
             (
                 "",
-                syntax::AccountDeclaration {
+                syntax::plain::AccountDeclaration {
                     name: "Foo:Bar Baz".into(),
                     details: vec![]
                 }
@@ -294,7 +339,7 @@ mod tests {
             expect_parse_ok(account_declaration, input),
             (
                 "2022",
-                syntax::AccountDeclaration {
+                syntax::plain::AccountDeclaration {
                     name: "Foo:Bar Baz".into(),
                     details: vec![]
                 }
@@ -319,13 +364,13 @@ mod tests {
             expect_parse_ok(account_declaration, input),
             (
                 "\n2020",
-                syntax::AccountDeclaration {
+                syntax::plain::AccountDeclaration {
                     name: "Foo:Bar".into(),
                     details: vec![
                         syntax::AccountDetail::Comment(" comment1\n comment1-cont\n".into()),
                         syntax::AccountDetail::Note("note1\n".into()),
-                        syntax::AccountDetail::Alias("alias1".into()),
-                        syntax::AccountDetail::Alias("Alias 2:".into()),
+                        syntax::AccountDetail::Alias(Cow::Borrowed("alias1").into()),
+                        syntax::AccountDetail::Alias(Cow::Borrowed("Alias 2:").into()),
                         syntax::AccountDetail::Note("note2\nnote2-cont\n".into()),
                     ],
                 }
@@ -350,7 +395,7 @@ mod tests {
         #[case] want_remaining: &str,
     ) {
         let mut stream = LocatingSlice::new(input);
-        let err = account_declaration(&mut stream)
+        let err = account_declaration::<Ident, _>(&mut stream)
             .expect_err("should fail")
             .into_inner()
             .unwrap();
@@ -382,7 +427,7 @@ mod tests {
         #[case] want_remaining: &str,
     ) {
         let mut stream = LocatingSlice::new(input);
-        let err = commodity_declaration(&mut stream)
+        let err = commodity_declaration::<Ident, _>(&mut stream)
             .expect_err("should fail")
             .into_inner()
             .unwrap();
@@ -390,6 +435,25 @@ mod tests {
             (want_message, want_remaining),
             (err.to_string().as_str(), *stream)
         );
+    }
+
+    #[test]
+    fn alias_tracks_span_without_surrounding_spaces() {
+        for input in [
+            " \t alias  米 ドル",
+            " \t alias  米 ドル\n",
+            " \t alias  米 ドル \t\n",
+            " \t alias  米 ドル  \r\n",
+        ] {
+            assert_eq!(
+                expect_parse_ok(alias, input),
+                (
+                    "",
+                    Tracked::new(Cow::Borrowed("米 ドル"), TrackedSpan::new(10..20))
+                ),
+                "input: {input:?}"
+            );
+        }
     }
 
     #[test]

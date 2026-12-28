@@ -1,0 +1,11 @@
+; Commodity alias already used by the other commodity.
+
+commodity JPY
+    alias 円
+    format 1,000 JPY
+
+commodity CNY
+    note Chinese Yuan
+    alias 元
+    alias 円
+    format 1,000.00 CNY
