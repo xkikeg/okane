@@ -19,6 +19,16 @@ use okane_core::report::{OwnedCommodity, ProcessOptions, ReportContext};
 
 use super::register::RegisterQueryTemplate;
 
+/// The date an up-to-date conversion is dated at: `today` if it's given,
+/// otherwise the last day of the report ending at `end` (exclusive), or `now`
+/// if the report has no end.
+pub fn conversion_date(today: Option<Date>, end: Option<Date>, now: Date) -> Date {
+    today
+        // No transaction is before the earliest date, so any rate will do.
+        .or_else(|| end.map(|end| end.yesterday().unwrap_or(end)))
+        .unwrap_or(now)
+}
+
 /// The report query as the user states it: the subset of the CLI's
 /// `EvalOptions` that decides *what the numbers are*, as fully owned data.
 ///
@@ -33,12 +43,13 @@ pub struct QueryOptions {
     /// Commodity every amount is converted to, as `-X` / `--exchange`.
     pub exchange: Option<String>,
     /// Convert at the date of each transaction (`--historical`) rather than at
-    /// [`Self::today`]'s rate.
+    /// the rate of [`conversion_date`].
     pub historical: bool,
     /// The date "now" means, as `--today`. Not editable in the form: it is what
-    /// a non-historical conversion is dated at, and the CLI's default (the
-    /// local date) is the answer in a session someone is sitting in front of.
-    pub today: Date,
+    /// a non-historical conversion is dated at, and if it isn't given,
+    /// [`Self::end`] or the local date is the answer in a session someone is
+    /// sitting in front of.
+    pub today: Option<Date>,
     /// Start of the date range (inclusive), as `--start`.
     pub start: Option<Date>,
     /// End of the date range (exclusive), as `--end`.
@@ -59,11 +70,13 @@ impl QueryOptions {
         }
     }
 
-    fn conversion_strategy(&self) -> ConversionStrategy {
+    fn conversion_strategy(&self, now: Date) -> ConversionStrategy {
         if self.historical {
             ConversionStrategy::Historical
         } else {
-            ConversionStrategy::UpToDate { today: self.today }
+            ConversionStrategy::UpToDate {
+                today: conversion_date(self.today, self.end, now),
+            }
         }
     }
 
@@ -72,9 +85,13 @@ impl QueryOptions {
     /// commodity the file (or its price DB) mentions. Fails with
     /// [`QueryError::CommodityNotFound`] otherwise — the answer to `-X` on a
     /// commodity that appears nowhere would be an empty report, not a report.
+    ///
+    /// `now` is the current local date. It's not a part of the options, as a
+    /// session can last for days.
     pub(super) fn resolve<'ctx>(
         &self,
         ctx: &ReportContext<'ctx>,
+        now: Date,
     ) -> Result<QueryState<'ctx>, QueryError> {
         let conversion = match &self.exchange {
             None => None,
@@ -83,7 +100,7 @@ impl QueryOptions {
                     QueryError::CommodityNotFound(OwnedCommodity::from_string(commodity.clone()))
                 })?;
                 Some(Conversion {
-                    strategy: self.conversion_strategy(),
+                    strategy: self.conversion_strategy(now),
                     target,
                 })
             }
@@ -190,8 +207,11 @@ mod tests {
     use assert_matches::assert_matches;
     use bumpalo::Bump;
     use jiff::civil::date;
+    use rstest::rstest;
 
     use super::super::testing::{options, process};
+
+    const NOW: Date = date(2024, 7, 15);
 
     const LEDGER: &str = "2024/01/01 Init\n    Assets:Bank    10 USD\n    Equity\n";
 
@@ -199,7 +219,7 @@ mod tests {
     fn resolve_without_exchange_has_no_conversion() {
         let arena = Bump::new();
         let (ctx, _ledger) = process(&arena, LEDGER);
-        let state = options().resolve(&ctx).unwrap();
+        let state = options().resolve(&ctx, NOW).unwrap();
         assert!(state.template.conversion.is_none());
     }
 
@@ -210,7 +230,7 @@ mod tests {
 
         let mut opts = options();
         opts.exchange = Some("USD".to_owned());
-        let state = opts.resolve(&ctx).unwrap();
+        let state = opts.resolve(&ctx, NOW).unwrap();
         assert_matches!(
             state.template.conversion,
             Some(Conversion {
@@ -220,7 +240,7 @@ mod tests {
         );
 
         opts.historical = true;
-        let state = opts.resolve(&ctx).unwrap();
+        let state = opts.resolve(&ctx, NOW).unwrap();
         assert_matches!(
             state.template.conversion,
             Some(Conversion {
@@ -228,6 +248,36 @@ mod tests {
                 ..
             })
         );
+    }
+
+    #[rstest]
+    #[case::no_dates(None, None, NOW)]
+    #[case::only_end(None, Some(date(2024, 1, 1)), date(2023, 12, 31))]
+    #[case::earliest_end(None, Some(Date::MIN), Date::MIN)]
+    #[case::only_today(Some(date(2024, 3, 31)), None, date(2024, 3, 31))]
+    #[case::today_wins_over_end(Some(date(2024, 3, 31)), Some(date(2024, 1, 1)), date(2024, 3, 31))]
+    fn conversion_date_picks_today_then_end_then_now(
+        #[case] today: Option<Date>,
+        #[case] end: Option<Date>,
+        #[case] want: Date,
+    ) {
+        assert_eq!(conversion_date(today, end, NOW), want);
+    }
+
+    /// The range is edited mid-session, so the conversion has to move along with
+    /// its end, and back to the current date once the end is cleared.
+    #[test]
+    fn conversion_date_follows_the_current_end() {
+        let up_to_date = |today| ConversionStrategy::UpToDate { today };
+        let mut opts = options();
+        opts.today = None;
+        opts.end = Some(date(2024, 1, 1));
+        assert_eq!(
+            opts.conversion_strategy(NOW),
+            up_to_date(date(2023, 12, 31))
+        );
+        opts.end = None;
+        assert_eq!(opts.conversion_strategy(NOW), up_to_date(NOW));
     }
 
     /// A commodity the ledger never mentions cannot be interned, and a report
@@ -239,7 +289,7 @@ mod tests {
         let mut opts = options();
         opts.exchange = Some("XYZ".to_owned());
         assert_matches!(
-            opts.resolve(&ctx),
+            opts.resolve(&ctx, NOW),
             Err(QueryError::CommodityNotFound(commodity)) if commodity.to_string() == "XYZ"
         );
     }
