@@ -127,7 +127,12 @@ fn process_commodity<'ctx>(
     for cd in &commodity.details {
         if let syntax::CommodityDetail::Format(format_amount) = cd {
             let name = &format_amount.commodity;
-            if !name.is_empty() && ctx.commodities.resolve(name) != Some(canonical) {
+            if name.is_empty() {
+                return Err(BookKeepError::CommodityFormatWithoutCommodity(
+                    commodity.name.to_string(),
+                ));
+            }
+            if ctx.commodities.resolve(name) != Some(canonical) {
                 return Err(BookKeepError::CommodityFormatMismatch {
                     declared: commodity.name.to_string(),
                     format: name.to_string(),
@@ -204,7 +209,6 @@ mod tests {
     #[case::same_commodity("commodity Foo\n    format 100.00 Foo\n")]
     #[case::alias("commodity Foo\n    alias F\n    format 100.00 F\n")]
     #[case::alias_after_format("commodity Foo\n    format 100.00 F\n    alias F\n")]
-    #[case::no_commodity("commodity Foo\n    format 100.00\n")]
     fn process_accepts_commodity_format(#[case] content: &str) {
         assert_eq!(Ok(()), process_str(content));
     }
@@ -219,6 +223,24 @@ mod tests {
                 format: "Bar".to_string(),
             }),
             process_str(content)
+        );
+    }
+
+    #[test]
+    fn process_fails_on_commodity_format_without_commodity() {
+        assert_eq!(
+            Err(BookKeepError::CommodityFormatWithoutCommodity(
+                "Foo".to_string()
+            )),
+            process_str("commodity Foo\n    format 100.00\n")
+        );
+    }
+
+    #[test]
+    fn process_fails_on_occupied_commodity_alias() {
+        assert_eq!(
+            Err(BookKeepError::InvalidCommodityAlias("Bar".to_string())),
+            process_str("commodity Bar\ncommodity Foo\n    alias Bar\n")
         );
     }
 }
