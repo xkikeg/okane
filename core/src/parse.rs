@@ -237,6 +237,23 @@ mod tests {
     }
 
     #[test]
+    fn parse_ledger_fails_on_invalid_effective_date() {
+        let input = "2024/01/10=2024/13/01 Shop\n";
+        let got: Result<Vec<(ParsedContext, LedgerEntry)>, ParseError> =
+            parse_ledger(&ParseOptions::default(), input).collect();
+        let err = got.unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            indoc! {"
+            error: invalid effective date
+                   2024/13/01 is not a valid date
+              |
+            1 | 2024/01/10=2024/13/01 Shop
+              |            ^"}
+        );
+    }
+
+    #[test]
     fn parse_ledger_fails_on_lot_price_expression() {
         let input = indoc! {"
             2023/04/20 stock

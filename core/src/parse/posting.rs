@@ -3,13 +3,13 @@
 use std::borrow::Cow;
 
 use winnow::{
-    Parser,
+    ModalResult, Parser,
     ascii::space0,
     combinator::{
         alt, cond, cut_err, delimited, eof, fail, opt, peek, preceded, repeat_till, terminated,
         trace,
     },
-    error::{AddContext, FromExternalError, ModalError, ParserError, StrContext},
+    error::{FromExternalError, ParserError, StrContext},
     stream::{AsChar, Stream, StreamIsPartial},
     token::{literal, one_of, take_till},
 };
@@ -17,7 +17,7 @@ use winnow::{
 use crate::{
     parse::{
         character::{line_ending_or_semi, paren},
-        combinator::{cond_else, has_peek},
+        combinator::has_peek,
         expr, metadata, primitive,
     },
     syntax::{
@@ -29,9 +29,7 @@ use crate::{
 /// Parses one line of posting, including the last newline.
 /// Note this can actually consume multiple lines,
 /// if there are metadata lines below.
-pub fn posting<'i, Deco, Input, E>(
-    input: &mut Input,
-) -> winnow::Result<syntax::Posting<'i, Deco>, E>
+pub fn posting<'i, Deco, Input>(input: &mut Input) -> ModalResult<syntax::Posting<'i, Deco>>
 where
     Deco: Decoration,
     Input: Stream<Token = char, Slice = &'i str>
@@ -41,11 +39,6 @@ where
         + winnow::stream::FindSlice<(char, char)>
         + Clone,
     <Input as Stream>::Token: AsChar + Clone,
-    E: ParserError<Input>
-        + ModalError
-        + AddContext<Input, StrContext>
-        + FromExternalError<Input, pretty_decimal::ParseError>
-        + FromExternalError<Input, primitive::InvalidDate>,
 {
     trace("posting::posting", move |input: &mut Input| {
         let clear_state = preceded(space0, metadata::clear_state).parse_next(input)?;
@@ -61,15 +54,19 @@ where
                 ..syntax::Posting::new(account)
             });
         }
-        let amount = opt(terminated(posting_amount, space0))
+        // The amount can be omitted only when the balance follows.
+        // Don't use opt() here, as it discards the error in the amount.
+        let has_amount = !has_peek(one_of('=')).parse_next(input)?;
+        let amount = cond(has_amount, terminated(posting_amount, space0))
             .context(StrContext::Label("amount of the posting"))
             .parse_next(input)?;
-        let balance =
-            opt(
-                Deco::decorate_parser(delimited((one_of('='), space0), expr::value_expr, space0))
-                    .context(StrContext::Label("balance of the posting")),
-            )
-            .parse_next(input)?;
+        let balance = opt(Deco::decorate_parser(delimited(
+            (one_of('='), space0),
+            cut_err(expr::value_expr),
+            space0,
+        )))
+        .context(StrContext::Label("balance of the posting"))
+        .parse_next(input)?;
         let metadata = metadata::block_metadata
             .context(StrContext::Label("metadata section of the posting"))
             .parse_next(input)?;
@@ -125,9 +122,9 @@ where
     .parse_next(input)
 }
 
-fn posting_amount<'i, Deco, Input, E>(
+fn posting_amount<'i, Deco, Input>(
     input: &mut Input,
-) -> winnow::Result<syntax::PostingAmount<'i, Deco>, E>
+) -> ModalResult<syntax::PostingAmount<'i, Deco>>
 where
     Deco: Decoration,
     Input: Stream<Token = char, Slice = &'i str>
@@ -136,28 +133,14 @@ where
         + winnow::stream::Compare<&'static str>
         + std::clone::Clone,
     <Input as Stream>::Token: AsChar + Clone,
-    E: ParserError<Input>
-        + ModalError
-        + AddContext<Input, StrContext>
-        + FromExternalError<Input, pretty_decimal::ParseError>
-        + FromExternalError<Input, primitive::InvalidDate>,
 {
     let amount = terminated(Deco::decorate_parser(expr::value_expr), space0).parse_next(input)?;
     let lot = lot(input)?;
-    let is_at = has_peek(one_of('@')).parse_next(input)?;
-    let is_double_at = has_peek(literal("@@")).parse_next(input)?;
-    let cost = cond(
-        is_at,
-        trace(
-            "posting::posting_amount@cost",
-            Deco::decorate_parser(cond_else(is_double_at, total_cost, rate_cost)),
-        ),
-    )
-    .parse_next(input)?;
+    let cost = opt(Deco::decorate_parser(posting_cost)).parse_next(input)?;
     Ok(syntax::PostingAmount { amount, cost, lot })
 }
 
-fn lot<'i, Deco, Input, E>(input: &mut Input) -> winnow::Result<syntax::Lot<'i, Deco>, E>
+fn lot<'i, Deco, Input>(input: &mut Input) -> ModalResult<syntax::Lot<'i, Deco>>
 where
     Deco: Decoration,
     Input: Stream<Token = char, Slice = &'i str>
@@ -166,22 +149,15 @@ where
         + winnow::stream::Compare<&'static str>
         + Clone,
     <Input as Stream>::Token: AsChar + Clone,
-    E: ParserError<Input>
-        + ModalError
-        + AddContext<Input, StrContext>
-        + FromExternalError<Input, pretty_decimal::ParseError>
-        + FromExternalError<Input, primitive::InvalidDate>,
 {
     space0.void().parse_next(input)?;
     let mut lot = syntax::Lot::default();
     loop {
         let open = peek(opt(one_of(['(', '[', '{']))).parse_next(input)?;
-        // TODO: Consider if we can implement this with cut_err and permutation.
         match open {
             None => return Ok(lot),
             Some('{') if lot.price.is_none() => {
-                // Needs cut_err, otherwise opt(posting_amount) discards the error.
-                let amount = Deco::decorate_parser(cut_err(lot_amount))
+                let amount = Deco::decorate_parser(lot_amount)
                     .context(StrContext::Label(
                         "lot price: expression is not supported yet, only bare amount is allowed",
                     ))
@@ -199,6 +175,7 @@ where
                     primitive::date,
                     (space0, one_of(']')),
                 )
+                .context(StrContext::Label("lot date"))
                 .parse_next(input)?;
                 lot.date = Some(date);
             }
@@ -208,7 +185,9 @@ where
                     .parse_next(input);
             }
             Some('(') if lot.note.is_none() => {
-                let note = paren(take_till(1.., ['(', ')', '@'])).parse_next(input)?;
+                let note = paren(take_till(1.., ['(', ')', '@']))
+                    .context(StrContext::Label("lot note"))
+                    .parse_next(input)?;
                 lot.note = Some(note.into());
             }
             Some('(') => {
@@ -252,32 +231,25 @@ where
     }
 }
 
-fn total_cost<'i, Input, E>(input: &mut Input) -> winnow::Result<syntax::Exchange<'i>, E>
+/// Parses the cost, either total (`@@`) or rate (`@`).
+fn posting_cost<'i, Input>(input: &mut Input) -> ModalResult<syntax::Exchange<'i>>
 where
     Input: Stream<Token = char, Slice = &'i str>
         + StreamIsPartial
         + winnow::stream::Compare<&'static str>
         + Clone,
     <Input as Stream>::Token: AsChar + Clone,
-    E: ParserError<Input> + FromExternalError<Input, pretty_decimal::ParseError>,
 {
-    preceded((literal("@@"), space0), expr::value_expr)
-        .map(syntax::Exchange::Total)
-        .parse_next(input)
-}
-
-fn rate_cost<'i, Input, E>(input: &mut Input) -> winnow::Result<syntax::Exchange<'i>, E>
-where
-    Input: Stream<Token = char, Slice = &'i str>
-        + StreamIsPartial
-        + winnow::stream::Compare<&'static str>
-        + Clone,
-    <Input as Stream>::Token: AsChar + Clone,
-    E: ParserError<Input> + FromExternalError<Input, pretty_decimal::ParseError>,
-{
-    preceded((literal("@"), space0), expr::value_expr)
-        .map(syntax::Exchange::Rate)
-        .parse_next(input)
+    trace(
+        "posting::posting_cost",
+        alt((
+            preceded((literal("@@"), space0), cut_err(expr::value_expr))
+                .map(syntax::Exchange::Total),
+            preceded((literal("@"), space0), cut_err(expr::value_expr)).map(syntax::Exchange::Rate),
+        ))
+        .context(StrContext::Label("cost of the posting")),
+    )
+    .parse_next(input)
 }
 
 #[cfg(test)]
@@ -289,12 +261,11 @@ mod tests {
     use jiff::civil::date;
     use pretty_assertions::assert_eq;
     use pretty_decimal::PrettyDecimal;
+    use rstest::rstest;
+    use rust_decimal::Decimal;
     use rust_decimal_macros::dec;
     use syntax::plain;
-    use winnow::{
-        LocatingSlice,
-        error::{ContextError, ErrMode},
-    };
+    use winnow::LocatingSlice;
 
     use crate::{
         parse::testing::expect_parse_ok,
@@ -498,53 +469,93 @@ mod tests {
         );
     }
 
-    #[test]
-    fn lot_price_takes_bare_amount() {
-        for (input, value, commodity) in [
-            ("{1.2 USD}", dec!(1.2), "USD"),
-            ("{ -1.2 USD }", dec!(-1.2), "USD"),
-            ("{10}", dec!(10), ""),
-        ] {
-            let amount = || {
-                syntax::expr::ValueExpr::Amount(syntax::expr::Amount {
-                    value: PrettyDecimal::unformatted(value),
-                    commodity: commodity.into(),
-                })
-            };
-            assert_eq!(
-                expect_parse_ok(lot_amount, input),
-                ("", syntax::Exchange::Rate(amount())),
-                "{input}"
-            );
-            assert_eq!(
-                expect_parse_ok(lot_amount, &format!("{{{input}}}")),
-                ("", syntax::Exchange::Total(amount())),
-                "{{{input}}}"
-            );
-        }
+    #[rstest]
+    #[case::positive("{1.2 USD}", dec!(1.2), "USD")]
+    #[case::negative_with_spaces("{ -1.2 USD }", dec!(-1.2), "USD")]
+    #[case::without_commodity("{10}", dec!(10), "")]
+    fn lot_price_takes_bare_amount(
+        #[case] input: &str,
+        #[case] value: Decimal,
+        #[case] commodity: &str,
+    ) {
+        let amount = || {
+            syntax::expr::ValueExpr::Amount(syntax::expr::Amount {
+                value: PrettyDecimal::unformatted(value),
+                commodity: commodity.into(),
+            })
+        };
+        assert_eq!(
+            expect_parse_ok(lot_amount, input),
+            ("", syntax::Exchange::Rate(amount()))
+        );
+        assert_eq!(
+            expect_parse_ok(lot_amount, &format!("{{{input}}}")),
+            ("", syntax::Exchange::Total(amount()))
+        );
     }
 
-    #[test]
-    fn posting_rejects_expression_as_lot_price() {
-        for price in [
-            "{(1000.00/10 USD)}",
-            "{ (100 USD) }",
-            "{{(1000 USD + 1 USD)}}",
-            "{1000.00/10 USD}",
-            "{-(100 USD)}",
-        ] {
-            let input = format!(" Assets:Brokers    -10 FOOBAR {price} @ 110 USD\n");
-            let err = posting::<plain::Ident, _, ErrMode<ContextError>>
-                .parse_peek(LocatingSlice::new(input.as_str()))
-                .expect_err("should fail")
-                .into_inner()
-                .unwrap();
-            assert!(
-                err.to_string()
-                    .starts_with("invalid lot price: expression is not supported yet"),
-                "{price}: {err}"
-            );
-        }
+    /// Parses the invalid posting, and returns the error message and the rest of the input
+    /// where the error is reported.
+    fn expect_posting_err(input: &str) -> (String, &str) {
+        let mut stream = LocatingSlice::new(input);
+        let err = posting::<plain::Ident, _>
+            .parse_next(&mut stream)
+            .expect_err("should fail")
+            .into_inner()
+            .unwrap();
+        (err.to_string(), *stream)
+    }
+
+    #[rstest]
+    #[case::paren("{(1000.00/10 USD)}")]
+    #[case::paren_with_spaces("{ (100 USD) }")]
+    #[case::total("{{(1000 USD + 1 USD)}}")]
+    #[case::without_paren("{1000.00/10 USD}")]
+    #[case::negated_paren("{-(100 USD)}")]
+    fn posting_rejects_expression_as_lot_price(#[case] price: &str) {
+        let input = format!(" Assets:Brokers    -10 FOOBAR {price} @ 110 USD\n");
+        let (message, _) = expect_posting_err(&input);
+        assert!(
+            message.starts_with("invalid lot price: expression is not supported yet"),
+            "{message}"
+        );
+    }
+
+    #[rstest]
+    #[case::amount("foo", "invalid amount of the posting", "foo\n")]
+    #[case::amount_expr("(10 USD + )", "invalid amount of the posting", "+ )\n")]
+    #[case::lot_price_duplicated(
+        "1 A {1 USD} {2 USD}",
+        "invalid lot price duplicated",
+        "{2 USD}\n"
+    )]
+    #[case::lot_date(
+        "1 A [2024/13/01]",
+        "invalid lot date\n2024/13/01 is not a valid date",
+        "2024/13/01]\n"
+    )]
+    #[case::lot_date_duplicated(
+        "1 A [2024/01/01] [2024/01/02]",
+        "invalid lot date duplicated",
+        "[2024/01/02]\n"
+    )]
+    #[case::lot_note("1 A (foo", "invalid lot note", "")]
+    #[case::rate_cost("1 A @ foo", "invalid cost of the posting", "foo\n")]
+    #[case::total_cost("1 A @@ foo", "invalid cost of the posting", "foo\n")]
+    #[case::balance("1 A = foo", "invalid balance of the posting", "foo\n")]
+    #[case::balance_only("= foo", "invalid balance of the posting", "foo\n")]
+    #[case::trailing("1 A foo", "invalid metadata section of the posting", "foo\n")]
+    fn posting_error_points_at_the_wrong_part(
+        #[case] rest: &str,
+        #[case] want_message: &str,
+        #[case] want_remaining: &str,
+    ) {
+        let input = format!(" Assets:Brokers    {rest}\n");
+        let (message, remaining) = expect_posting_err(&input);
+        assert_eq!(
+            (want_message, want_remaining),
+            (message.as_str(), remaining)
+        );
     }
 
     #[test]
@@ -576,7 +587,7 @@ mod tests {
                     let want_fail = i == j || j == k || i == k;
                     let input = format!("{}{}{}", segment[i], segment[j], segment[k]);
                     if want_fail {
-                        preceded(space0, lot::<plain::Ident, _, ErrMode<ContextError>>)
+                        preceded(space0, lot::<plain::Ident, _>)
                             .parse_peek(LocatingSlice::new(input.as_str()))
                             .expect_err("should fail");
                     } else {

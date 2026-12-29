@@ -43,6 +43,9 @@
 * A transaction where one commodity sums (or rounds) to zero and another is left over, such as
   `10 USD`, `-10 USD`, `5 EUR`, now fails as unbalanced instead of panicking with division by
   zero.
+* Parse errors in a posting now point at the wrong part, such as the lot date, cost or balance,
+  instead of reporting "invalid metadata section of the posting" at the amount. An invalid effective
+  date is also reported as such, where the error had no message.
 
 ## [0.22.0] - 2026-12-07
 
