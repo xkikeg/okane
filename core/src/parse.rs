@@ -105,6 +105,7 @@ mod tests {
     use indoc::indoc;
     use jiff::civil::date;
     use pretty_assertions::assert_eq;
+    use rstest::rstest;
 
     use syntax::plain::LedgerEntry;
     use syntax::{LedgerStatement, Separation};
@@ -234,6 +235,26 @@ mod tests {
             parse_ledger(&ParseOptions::default(), input).collect();
         let err = got.unwrap_err();
         assert!(!err.to_string().is_empty());
+    }
+
+    #[rstest]
+    #[case::date("2024/01/01")]
+    #[case::payee("2024/01/01 Shop")]
+    #[case::account("2024/01/01 Shop\n    Expenses:Food  10 JPY\n    Assets:Cash")]
+    #[case::account_trailing_space("2024/01/01 Shop\n    Assets:Cash ")]
+    #[case::account_trailing_spaces("2024/01/01 Shop\n    Assets:Cash   ")]
+    #[case::amount("2024/01/01 Shop\n    Assets:Cash  -10 JPY")]
+    #[case::balance("2024/01/01 Shop\n    Assets:Cash  -10 JPY = 0")]
+    #[case::metadata("2024/01/01 Shop\n    Assets:Cash  ; comment")]
+    fn parse_ledger_accepts_no_newline_at_end_of_input(#[case] input: &str) {
+        let with_newline = format!("{input}\n");
+        let statements = |input| -> Vec<_> {
+            parse_ledger_into(input)
+                .into_iter()
+                .map(|(_, entry)| entry.statement)
+                .collect()
+        };
+        assert_eq!(statements(&with_newline), statements(input));
     }
 
     #[test]

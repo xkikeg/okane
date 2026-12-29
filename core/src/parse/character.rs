@@ -9,15 +9,20 @@ use winnow::{
     token::{one_of, take_till, take_while},
 };
 
-/// Semicolon or line ending.
-pub fn line_ending_or_semi<I, E>(input: &mut I) -> winnow::Result<<I as Stream>::Slice, E>
+/// Line ending, EOF or semicolon.
+/// Note this succeeds without consuming any input at EOF.
+pub fn line_ending_or_eof_or_semi<I, E>(input: &mut I) -> winnow::Result<<I as Stream>::Slice, E>
 where
     I: StreamIsPartial + Stream,
     I: Compare<&'static str>,
     <I as Stream>::Token: AsChar + Clone,
     E: ParserError<I>,
 {
-    trace("character::line_ending_or_semi", alt((line_ending, ";"))).parse_next(input)
+    trace(
+        "character::line_ending_or_eof_or_semi",
+        alt((line_ending, ";", eof)),
+    )
+    .parse_next(input)
 }
 
 /// Parses non-zero string until line_ending or comma appears.
@@ -88,19 +93,20 @@ mod tests {
     use winnow::token::take_while;
 
     #[test]
-    fn line_ending_or_semi_accepts_valid_input() {
+    fn line_ending_or_eof_or_semi_accepts_valid_input() {
         assert_eq!(
-            expect_parse_ok(line_ending_or_semi, ";remain"),
+            expect_parse_ok(line_ending_or_eof_or_semi, ";remain"),
             ("remain", ";")
         );
         assert_eq!(
-            expect_parse_ok(line_ending_or_semi, "\n;remain"),
+            expect_parse_ok(line_ending_or_eof_or_semi, "\n;remain"),
             (";remain", "\n")
         );
         assert_eq!(
-            expect_parse_ok(line_ending_or_semi, "\r\n;remain"),
+            expect_parse_ok(line_ending_or_eof_or_semi, "\r\n;remain"),
             (";remain", "\r\n")
         );
+        assert_eq!(expect_parse_ok(line_ending_or_eof_or_semi, ""), ("", ""));
     }
 
     #[test]
