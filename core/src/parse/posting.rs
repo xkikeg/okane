@@ -16,7 +16,7 @@ use winnow::{
 
 use crate::{
     parse::{
-        character::{line_ending_or_semi, paren},
+        character::{line_ending_or_eof_or_semi, paren},
         combinator::has_peek,
         expr, metadata, primitive,
     },
@@ -45,7 +45,7 @@ where
         let account = posting_account::<Deco, _, _>
             .context(StrContext::Label("account of the posting"))
             .parse_next(input)?;
-        let shortcut_amount = has_peek(line_ending_or_semi).parse_next(input)?;
+        let shortcut_amount = has_peek(line_ending_or_eof_or_semi).parse_next(input)?;
         if shortcut_amount {
             let metadata = metadata::block_metadata.parse_next(input)?;
             return Ok(syntax::Posting {
@@ -108,7 +108,7 @@ where
                     peek(alt((
                         "  ",
                         (opt(" "), one_of(('\t', ';', '\r', '\n'))).take(),
-                        eof,
+                        (opt(" "), eof).take(),
                     ))),
                 )
                 // let repeat_till accumulated into () (unit)

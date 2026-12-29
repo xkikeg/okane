@@ -48,6 +48,7 @@
   date is also reported as such, where the error had no message.
 * An invalid line in an `account` or `commodity` directive, such as `alais Foo` or `format foo`, now
   fails with an error telling what is wrong, instead of "invalid no matching syntax".
+* A Ledger file ending with a transaction without a newline at the end of the file is now accepted.
 
 ## [0.22.0] - 2026-12-07
 
