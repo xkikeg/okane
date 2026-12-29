@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798533671987,
+  "lastUpdate": 1798538331935,
   "repoUrl": "https://github.com/xkikeg/okane",
   "entries": {
     "Gungraun Benchmark": [
@@ -3643,6 +3643,95 @@ window.BENCHMARK_DATA = {
           {
             "name": "query_register::register/sort_date_cold",
             "value": 13756402,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_warm",
+            "value": 5198280,
+            "unit": "instructions"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "143864970+tsaianann@users.noreply.github.com",
+            "name": "tsaianann",
+            "username": "tsaianann"
+          },
+          "committer": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "distinct": true,
+          "id": "23f9feae04a230239f847e5fa68ebee323b7b7f6",
+          "message": "parse: accept only bare amount as lot price\n\nThe parser accepted an expression as the lot price, such as\n`-10 FOOBAR {(1000.00/10 USD)} @ 110 USD`, but Ledger rejects it.\ndoc/syntax.md already described the lot price as amount-expr only.\n\nParse the lot price with expr::amount, and tell that expression is not\nsupported yet otherwise. It needs cut_err, as the posting amount is\noptional and its error was replaced with the one on the metadata section.\n\nCloses #143.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T10:57:35+01:00",
+          "tree_id": "54fa2fe1fca61ce1355009b6a49273523de4ba48",
+          "url": "https://github.com/xkikeg/okane/commit/23f9feae04a230239f847e5fa68ebee323b7b7f6"
+        },
+        "date": 1798538330776,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "load_process::load_on_memory/small",
+            "value": 108442122,
+            "unit": "instructions"
+          },
+          {
+            "name": "load_process::process/small",
+            "value": 148763784,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical",
+            "value": 35617407,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical_pricedb",
+            "value": 33665123,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_up_to_date",
+            "value": 45146,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/date_range_middle20",
+            "value": 10877981,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/account_filter",
+            "value": 718926,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical",
+            "value": 28082485,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical_pricedb",
+            "value": 30344746,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/date_range_middle20",
+            "value": 1424551,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/default",
+            "value": 5198995,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_cold",
+            "value": 13756492,
             "unit": "instructions"
           },
           {
