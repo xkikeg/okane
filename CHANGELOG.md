@@ -46,6 +46,8 @@
 * Parse errors in a posting now point at the wrong part, such as the lot date, cost or balance,
   instead of reporting "invalid metadata section of the posting" at the amount. An invalid effective
   date is also reported as such, where the error had no message.
+* An invalid line in an `account` or `commodity` directive, such as `alais Foo` or `format foo`, now
+  fails with an error telling what is wrong, instead of "invalid no matching syntax".
 
 ## [0.22.0] - 2026-12-07
 

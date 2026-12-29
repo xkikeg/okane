@@ -5,10 +5,10 @@ use super::{character::line_ending_or_eof, expr, metadata};
 use std::borrow::Cow;
 
 use winnow::{
-    Parser,
+    ModalParser, ModalResult, Parser,
     ascii::{space0, space1, till_line_ending},
-    combinator::{alt, delimited, opt, preceded, repeat, terminated, trace},
-    error::{FromExternalError, ParserError},
+    combinator::{alt, cut_err, delimited, fail, opt, preceded, repeat, terminated, trace},
+    error::{ContextError, ParserError, StrContext, StrContextValue},
     stream::{AsChar, Stream, StreamIsPartial},
     token::{literal, take_while},
 };
@@ -20,9 +20,7 @@ pub(super) fn is_comment_prefix<C: AsChar>(c: C) -> bool {
 }
 
 /// Parses "account" directive.
-pub fn account_declaration<'i, I, E>(
-    input: &mut I,
-) -> winnow::Result<syntax::AccountDeclaration<'i>, E>
+pub fn account_declaration<'i, I>(input: &mut I) -> ModalResult<syntax::AccountDeclaration<'i>>
 where
     I: Stream<Slice = &'i str>
         + StreamIsPartial
@@ -30,7 +28,6 @@ where
         + winnow::stream::Compare<&'static str>
         + winnow::stream::FindSlice<(char, char)>,
     <I as Stream>::Token: AsChar + Clone,
-    E: ParserError<I>,
 {
     (
         delimited(
@@ -54,6 +51,10 @@ where
                     line_ending_or_eof,
                 )
                 .map(|a: &str| syntax::AccountDetail::Alias(a.trim_end().into())),
+                unknown_detail(
+                    "detail of the account directive",
+                    "comment, `note` or `alias`",
+                ),
             )),
         ),
     )
@@ -65,14 +66,13 @@ where
 }
 
 /// Parses "commodity" directive.
-pub fn commodity_declaration<'i, I, E>(input: &mut I) -> Result<syntax::CommodityDeclaration<'i>, E>
+pub fn commodity_declaration<'i, I>(input: &mut I) -> ModalResult<syntax::CommodityDeclaration<'i>>
 where
     I: Stream<Slice = &'i str>
         + StreamIsPartial
         + winnow::stream::Compare<&'static str>
         + winnow::stream::FindSlice<(char, char)>,
     <I as Stream>::Token: AsChar + Clone,
-    E: ParserError<I> + FromExternalError<I, pretty_decimal::ParseError>,
 {
     (
         delimited(
@@ -97,12 +97,16 @@ where
                     line_ending_or_eof,
                 )
                 .map(|a: &str| syntax::CommodityDetail::Alias(a.trim_end().into())),
-                delimited(
+                preceded(
                     (space1, literal("format"), space1),
-                    expr::amount,
-                    line_ending_or_eof,
+                    cut_err(terminated(expr::amount, line_ending_or_eof))
+                        .context(StrContext::Label("format of the commodity directive")),
                 )
                 .map(syntax::CommodityDetail::Format),
+                unknown_detail(
+                    "detail of the commodity directive",
+                    "comment, `note`, `alias` or `format`",
+                ),
             )),
         ),
     )
@@ -113,6 +117,26 @@ where
             },
         )
         .parse_next(input)
+}
+
+/// Fails on any indented line, meant to be the last choice of the directive details.
+///
+/// Without this, `repeat` finishes the directive successfully before the invalid line,
+/// and the line would be reported as an unknown directive.
+fn unknown_detail<'i, I, O>(
+    label: &'static str,
+    expected: &'static str,
+) -> impl ModalParser<I, O, ContextError>
+where
+    I: Stream<Slice = &'i str> + StreamIsPartial,
+    <I as Stream>::Token: AsChar + Clone,
+{
+    preceded(
+        space1,
+        cut_err(fail)
+            .context(StrContext::Label(label))
+            .context(StrContext::Expected(StrContextValue::Description(expected))),
+    )
 }
 
 /// Parses "apply tag" directive.
@@ -245,7 +269,11 @@ mod tests {
 
     use indoc::indoc;
     use pretty_assertions::assert_eq;
-    use winnow::error::{ErrMode, InputError};
+    use rstest::rstest;
+    use winnow::{
+        LocatingSlice,
+        error::{ErrMode, InputError},
+    };
 
     #[test]
     fn account_declaration_without_details() {
@@ -303,6 +331,65 @@ mod tests {
                 }
             )
         )
+    }
+
+    #[rstest]
+    #[case::typo(
+        "account Foo\n    note bar\n    alais Bar\n",
+        "invalid detail of the account directive\nexpected comment, `note` or `alias`",
+        "alais Bar\n"
+    )]
+    #[case::alias_without_name(
+        "account Foo\n    alias\n",
+        "invalid detail of the account directive\nexpected comment, `note` or `alias`",
+        "alias\n"
+    )]
+    fn account_declaration_fails_on_invalid_detail(
+        #[case] input: &str,
+        #[case] want_message: &str,
+        #[case] want_remaining: &str,
+    ) {
+        let mut stream = LocatingSlice::new(input);
+        let err = account_declaration(&mut stream)
+            .expect_err("should fail")
+            .into_inner()
+            .unwrap();
+        assert_eq!(
+            (want_message, want_remaining),
+            (err.to_string().as_str(), *stream)
+        );
+    }
+
+    #[rstest]
+    #[case::typo(
+        "commodity USD\n    alias $\n    fromat 1.00 USD\n",
+        "invalid detail of the commodity directive\nexpected comment, `note`, `alias` or `format`",
+        "fromat 1.00 USD\n"
+    )]
+    #[case::format_not_amount(
+        "commodity USD\n    format foo\n",
+        "invalid format of the commodity directive",
+        "foo\n"
+    )]
+    #[case::format_trailing(
+        "commodity USD\n    format 1.00 USD foo\n",
+        "invalid format of the commodity directive",
+        " foo\n"
+    )]
+    fn commodity_declaration_fails_on_invalid_detail(
+        #[case] input: &str,
+        #[case] want_message: &str,
+        #[case] want_remaining: &str,
+    ) {
+        let mut stream = LocatingSlice::new(input);
+        let err = commodity_declaration(&mut stream)
+            .expect_err("should fail")
+            .into_inner()
+            .unwrap();
+        assert_eq!(
+            (want_message, want_remaining),
+            (err.to_string().as_str(), *stream)
+        );
     }
 
     #[test]
