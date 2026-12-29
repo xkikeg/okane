@@ -4,28 +4,7 @@ use winnow::{
     Parser,
     combinator::{opt, peek},
     error::ParserError,
-    stream::Stream,
 };
-
-/// Calls first parser if the condition is met, otherwise the second parser.
-pub fn cond_else<I, O, E: ParserError<I>, F, G>(
-    b: bool,
-    mut first: F,
-    mut second: G,
-) -> impl Parser<I, O, E>
-where
-    I: Stream,
-    F: Parser<I, O, E>,
-    G: Parser<I, O, E>,
-{
-    move |input: &mut I| {
-        if b {
-            first.parse_next(input)
-        } else {
-            second.parse_next(input)
-        }
-    }
-}
 
 /// Returns true if given parser would succeed, without consuming the input.
 pub fn has_peek<I, O, E, F>(f: F) -> impl Parser<I, bool, E>
@@ -43,23 +22,7 @@ mod tests {
     use crate::parse::testing::expect_parse_ok;
 
     use pretty_assertions::assert_eq;
-    use winnow::{token::literal, token::take_while};
-
-    #[test]
-    fn cond_else_takes_first_given_true() {
-        assert_eq!(
-            expect_parse_ok(cond_else(true, literal("true"), literal("false")), "true"),
-            ("", "true")
-        );
-    }
-
-    #[test]
-    fn cond_else_takes_second_given_false() {
-        assert_eq!(
-            expect_parse_ok(cond_else(false, literal("true"), literal("false")), "false"),
-            ("", "false")
-        );
-    }
+    use winnow::token::take_while;
 
     #[test]
     fn has_peek_succeeds() {

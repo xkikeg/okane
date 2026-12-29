@@ -36,7 +36,10 @@ where
         .parse_next(input)?;
         let effective_date = trace(
             "transaction::transaction@effective_date",
-            opt(preceded(one_of('='), primitive::date)),
+            opt(preceded(
+                one_of('='),
+                cut_err(primitive::date).context(StrContext::Label("effective date")),
+            )),
         )
         .parse_next(input)?;
         let is_shortest = has_peek(character::line_ending_or_eof).parse_next(input)?;
