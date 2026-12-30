@@ -96,7 +96,7 @@ where
     E: ParserError<Input>,
 {
     trace(
-        "posting::posting",
+        "posting::posting_account",
         terminated(
             Deco::decorate_parser(
                 repeat_till(
