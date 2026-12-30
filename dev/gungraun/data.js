@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798649629167,
+  "lastUpdate": 1798650288726,
   "repoUrl": "https://github.com/xkikeg/okane",
   "entries": {
     "Gungraun Benchmark": [
@@ -4355,6 +4355,95 @@ window.BENCHMARK_DATA = {
           {
             "name": "query_register::register/sort_date_cold",
             "value": 13755840,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_warm",
+            "value": 5198280,
+            "unit": "instructions"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "143864970+tsaianann@users.noreply.github.com",
+            "name": "tsaianann",
+            "username": "tsaianann"
+          },
+          "committer": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "distinct": true,
+          "id": "39d5cfa6e78fa1b111637e61f4d9f57896b2a387",
+          "message": "cli: convert at the day before --end when --today isn't given\n\nWith the up-to-date conversion (the default), -X converts at the rate of\n--today, which is unrelated to --end. So the balances at a past date were\nvalued at today's rates, unless --today was given as well. That's easy to\nmiss, because the output looks right.\n\nWhen --end is given without --today, convert at the day before --end, as\n--end is exclusive. --today still overrides it. --current ends the report\non the day after today, so it keeps converting at today, and\n--conversion=historical doesn't use either date.\n\nThe date is picked when the query is built, not at startup: in the TUI\n--end can be changed in the `.` form, and a session can last for days.\nSo the options keep --today as given, and take the current date as an\nargument.\n\nCloses #675.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T18:03:13+01:00",
+          "tree_id": "f54f0f409298c1bd6ae8f2e476cf0df0ab3f85e2",
+          "url": "https://github.com/xkikeg/okane/commit/39d5cfa6e78fa1b111637e61f4d9f57896b2a387"
+        },
+        "date": 1798650287408,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "load_process::load_on_memory/small",
+            "value": 114345142,
+            "unit": "instructions"
+          },
+          {
+            "name": "load_process::process/small",
+            "value": 154673354,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical",
+            "value": 35611026,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical_pricedb",
+            "value": 33666315,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_up_to_date",
+            "value": 45645,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/date_range_middle20",
+            "value": 10877999,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/account_filter",
+            "value": 718926,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical",
+            "value": 28091643,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical_pricedb",
+            "value": 30344649,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/date_range_middle20",
+            "value": 1424551,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/default",
+            "value": 5198995,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_cold",
+            "value": 13756278,
             "unit": "instructions"
           },
           {
