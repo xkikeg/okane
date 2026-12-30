@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798618326250,
+  "lastUpdate": 1798619592213,
   "repoUrl": "https://github.com/xkikeg/okane",
   "entries": {
     "Gungraun Benchmark": [
@@ -3999,6 +3999,95 @@ window.BENCHMARK_DATA = {
           {
             "name": "query_register::register/sort_date_cold",
             "value": 13756505,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_warm",
+            "value": 5198280,
+            "unit": "instructions"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "143864970+tsaianann@users.noreply.github.com",
+            "name": "tsaianann",
+            "username": "tsaianann"
+          },
+          "committer": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "distinct": true,
+          "id": "32a74e21d2d8f69987a7b5328938a3a0fae19341",
+          "message": "report: point at the alias on occupied alias error\n\nWhen an alias in account or commodity directive was already registered,\nthe error marked the whole directive with \"error occured\", so it was not\nclear which line was wrong.\n\n- AccountDetail::Alias and CommodityDetail::Alias are now Decorated, so\n  the declarations and their details take the Decoration parameter, as\n  Transaction does.\n- The alias span doesn't cover trailing spaces.\n- BookKeepError::InvalidAccountAlias and InvalidCommodityAlias carry the\n  span, and have their own label.\n- report::accounts loads tracked entries, as it shares process_account.\n\nUnbalancedPostings still uses the generic label.\n\nRefs #189.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T09:31:54+01:00",
+          "tree_id": "f6853c8e786d09379ce78a5bddcf4cac7f6773a1",
+          "url": "https://github.com/xkikeg/okane/commit/32a74e21d2d8f69987a7b5328938a3a0fae19341"
+        },
+        "date": 1798619590685,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "load_process::load_on_memory/small",
+            "value": 114342574,
+            "unit": "instructions"
+          },
+          {
+            "name": "load_process::process/small",
+            "value": 154671708,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical",
+            "value": 35606519,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical_pricedb",
+            "value": 33671363,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_up_to_date",
+            "value": 45157,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/date_range_middle20",
+            "value": 10878111,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/account_filter",
+            "value": 718926,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical",
+            "value": 28088571,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical_pricedb",
+            "value": 30349829,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/date_range_middle20",
+            "value": 1424551,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/default",
+            "value": 5198995,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_cold",
+            "value": 13756355,
             "unit": "instructions"
           },
           {
