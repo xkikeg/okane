@@ -115,12 +115,13 @@ pub struct RegisterEntry<'lend, 'ctx> {
 pub enum ConversionStrategy {
     /// Converts the amount on the date of transaction.
     Historical,
-    /// Converts the amount on the given date's rate.
+    /// Converts all amounts at the newest rate on or before the given date.
     /// Not implemented for register report.
     /// https://github.com/xkikeg/okane/issues/313
     UpToDate {
-        /// Date for the conversion to be _up-to-date_.
-        today: Date,
+        /// Date to value the amounts at (inclusive).
+        /// It doesn't restrict transactions, use [`DateRange`] for that.
+        as_of: Date,
     },
 }
 
@@ -346,7 +347,7 @@ impl<'ctx> Ledger<'ctx> {
                 ..
             }) => balance,
             Some(Conversion {
-                strategy: ConversionStrategy::UpToDate { today },
+                strategy: ConversionStrategy::UpToDate { as_of },
                 target,
             }) => {
                 let mut converted = Balance::default();
@@ -358,7 +359,7 @@ impl<'ctx> Ledger<'ctx> {
                             &mut self.price_repos,
                             original_amount,
                             target,
-                            today,
+                            as_of,
                         )
                         .map_err(QueryError::CommodityConversionFailure)?,
                     );
@@ -957,7 +958,7 @@ mod tests {
                     account: AccountFilter::All,
                     conversion: Some(Conversion {
                         strategy: ConversionStrategy::UpToDate {
-                            today: date(2024, 1, 16),
+                            as_of: date(2024, 1, 16),
                         },
                         target: jpy,
                     }),
@@ -1337,7 +1338,7 @@ mod tests {
                     date_range: DateRange::default(),
                     conversion: Some(Conversion {
                         strategy: ConversionStrategy::UpToDate {
-                            today: date(2024, 1, 20),
+                            as_of: date(2024, 1, 20),
                         },
                         target: jpy,
                     }),

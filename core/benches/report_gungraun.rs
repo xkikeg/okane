@@ -147,7 +147,7 @@ fn setup_balance(case: BalanceCase) -> (&'static mut Processed, BalanceQuery<'st
         BalanceCase::ConversionUpToDate => {
             query.conversion = Some(Conversion {
                 strategy: ConversionStrategy::UpToDate {
-                    today: date(2025, 12, 31),
+                    as_of: date(2025, 12, 31),
                 },
                 target: p
                     .ctx

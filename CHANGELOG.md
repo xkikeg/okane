@@ -49,6 +49,8 @@
 * `okane-core` `load::FileSystem` is now sealed, as it's only meant for `ProdFileSystem` and
   `FakeFileSystem`. Breaking: it can't be implemented outside of the crate, and its methods are no
   longer public.
+* Breaking: `okane-core` `ConversionStrategy::UpToDate` field `today` is renamed to `as_of`, as it's
+  the date to value the amounts at, not necessarily the current date.
 
 ### Fixed
 
