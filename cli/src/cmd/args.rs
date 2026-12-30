@@ -982,7 +982,7 @@ mod tests {
         let cmd = balance(build(&[&["balance", "-f", "a.ledger"], flags].concat()));
         assert_eq!(
             cmd.eval_options.conversion_strategy(date(2025, 6, 30)),
-            query::ConversionStrategy::UpToDate { today: want }
+            query::ConversionStrategy::UpToDate { as_of: want }
         );
     }
 
@@ -995,11 +995,11 @@ mod tests {
         let end = cmd.eval_options.date_range.end.unwrap();
         // The end is fixed when the flags are parsed, so the later date isn't used.
         let strategy = cmd.eval_options.conversion_strategy(Date::MAX);
-        let today = assert_matches!(
+        let as_of = assert_matches!(
             strategy,
-            query::ConversionStrategy::UpToDate { today } => today
+            query::ConversionStrategy::UpToDate { as_of } => as_of
         );
-        assert_eq!(today, end.yesterday().unwrap());
-        assert!((before..=after).contains(&today), "today: {today}");
+        assert_eq!(as_of, end.yesterday().unwrap());
+        assert!((before..=after).contains(&as_of), "as_of: {as_of}");
     }
 }

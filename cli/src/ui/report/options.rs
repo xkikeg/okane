@@ -75,7 +75,7 @@ impl QueryOptions {
             ConversionStrategy::Historical
         } else {
             ConversionStrategy::UpToDate {
-                today: conversion_date(self.today, self.end, now),
+                as_of: conversion_date(self.today, self.end, now),
             }
         }
     }
@@ -234,9 +234,9 @@ mod tests {
         assert_matches!(
             state.template.conversion,
             Some(Conversion {
-                strategy: ConversionStrategy::UpToDate { today },
+                strategy: ConversionStrategy::UpToDate { as_of },
                 ..
-            }) if today == date(2024, 6, 1)
+            }) if as_of == date(2024, 6, 1)
         );
 
         opts.historical = true;
@@ -268,7 +268,7 @@ mod tests {
     /// its end, and back to the current date once the end is cleared.
     #[test]
     fn conversion_date_follows_the_current_end() {
-        let up_to_date = |today| ConversionStrategy::UpToDate { today };
+        let up_to_date = |as_of| ConversionStrategy::UpToDate { as_of };
         let mut opts = options();
         opts.today = None;
         opts.end = Some(date(2024, 1, 1));

@@ -180,7 +180,7 @@ fn query_balance(c: &mut Criterion) {
             date_range: report::query::DateRange::default(),
             conversion: Some(report::query::Conversion {
                 strategy: report::query::ConversionStrategy::UpToDate {
-                    today: date(2025, 12, 31),
+                    as_of: date(2025, 12, 31),
                 },
                 target: usd,
             }),

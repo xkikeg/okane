@@ -519,7 +519,7 @@ impl EvalOptions {
         match self.conversion {
             ConversionMode::Historical => query::ConversionStrategy::Historical,
             ConversionMode::UpToDate => query::ConversionStrategy::UpToDate {
-                today: ui::report::conversion_date(self.today, self.date_range.end, now),
+                as_of: ui::report::conversion_date(self.today, self.date_range.end, now),
             },
         }
     }
