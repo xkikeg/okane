@@ -437,23 +437,19 @@ mod tests {
         );
     }
 
-    #[test]
-    fn alias_tracks_span_without_surrounding_spaces() {
-        for input in [
-            " \t alias  米 ドル",
-            " \t alias  米 ドル\n",
-            " \t alias  米 ドル \t\n",
-            " \t alias  米 ドル  \r\n",
-        ] {
-            assert_eq!(
-                expect_parse_ok(alias, input),
-                (
-                    "",
-                    Tracked::new(Cow::Borrowed("米 ドル"), TrackedSpan::new(10..20))
-                ),
-                "input: {input:?}"
-            );
-        }
+    #[rstest]
+    #[case::eof(" \t alias  米 ドル")]
+    #[case::newline(" \t alias  米 ドル\n")]
+    #[case::trailing_spaces(" \t alias  米 ドル \t\n")]
+    #[case::trailing_spaces_crlf(" \t alias  米 ドル  \r\n")]
+    fn alias_tracks_span_without_surrounding_spaces(#[case] input: &str) {
+        assert_eq!(
+            expect_parse_ok(alias, input),
+            (
+                "",
+                Tracked::new(Cow::Borrowed("米 ドル"), TrackedSpan::new(10..20))
+            )
+        );
     }
 
     #[test]
