@@ -7,10 +7,7 @@ use bumpalo::Bump;
 use maplit::hashmap;
 use rstest::rstest;
 
-use okane_core::{
-    load::{self, FileSystem},
-    report,
-};
+use okane_core::{load, report};
 
 #[ctor::ctor(unsafe)]
 fn init() {
@@ -19,22 +16,24 @@ fn init() {
         .init();
 }
 
-fn as_test_filepath(input: &Path) -> Result<PathBuf, std::io::Error> {
+fn as_test_filepath(input: &Path) -> PathBuf {
     // we need to fake file path to avoid having the real full path for golden tests.
     // also we cannot use /rooted/path because of Unix / Windows difference.
-    let mut result = PathBuf::from("okane");
+    // Joined by "/" on every platform, as the path is written in golden files.
+    let mut result = String::from("okane");
     for part in input
         .components()
         .skip_while(|c| !matches!(c, Component::Normal(x) if *x == OsStr::new("testdata")))
     {
-        result.push(part);
+        result.push('/');
+        result.push_str(part.as_os_str().to_str().expect("test path must be UTF-8"));
     }
-    Ok(load::FakeFileSystem::canonicalize_path(&result).into_owned())
+    PathBuf::from(result)
 }
 
 fn new_loader(input: PathBuf) -> Result<load::Loader<load::FakeFileSystem>, std::io::Error> {
     let src = std::fs::read_to_string(&input)?;
-    let filepath = as_test_filepath(&input)?;
+    let filepath = as_test_filepath(&input);
     let fs = hashmap! {
         filepath.clone() => src.into_bytes(),
     };

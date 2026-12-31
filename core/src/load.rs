@@ -149,22 +149,39 @@ impl<F: FileSystem> Loader<F> {
 
 /// Interface to abstract file system.
 /// Normally you want to use [ProdFileSystem].
-pub trait FileSystem {
-    /// canonicalize the given path.
-    fn canonicalize_path<'a>(path: &'a Path) -> Cow<'a, Path>;
+///
+/// This trait is sealed: it's only to name the file system [`Loader`] uses,
+/// and can't be implemented outside of this crate.
+pub trait FileSystem: sealed::FileSystemImpl {}
 
-    /// Load the given path and returns it as UTF-8 String.
-    fn file_content_utf8<P: AsRef<Path>>(&self, path: P) -> Result<String, std::io::Error>;
+/// Holds the actual interface of [`FileSystem`], so that it's not a part of the public API.
+mod sealed {
+    use std::{
+        borrow::Cow,
+        path::{Path, PathBuf},
+    };
 
-    /// Returns all paths matching the given glob.
-    /// Paths can be in arbitrary order, and caller must sort it beforehand.
-    fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>, LoadError>;
+    use super::LoadError;
+
+    pub trait FileSystemImpl {
+        /// canonicalize the given path.
+        fn canonicalize_path<'a>(path: &'a Path) -> Cow<'a, Path>;
+
+        /// Load the given path and returns it as UTF-8 String.
+        fn file_content_utf8<P: AsRef<Path>>(&self, path: P) -> Result<String, std::io::Error>;
+
+        /// Returns all paths matching the given glob.
+        /// Paths can be in arbitrary order, and caller must sort it beforehand.
+        fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>, LoadError>;
+    }
 }
 
 /// [FileSystem] to regularly reads the files recursively in the local files.
 pub struct ProdFileSystem;
 
-impl FileSystem for ProdFileSystem {
+impl FileSystem for ProdFileSystem {}
+
+impl sealed::FileSystemImpl for ProdFileSystem {
     fn canonicalize_path<'a>(path: &'a Path) -> Cow<'a, Path> {
         dunce::canonicalize(path)
             .map(|x| {
@@ -213,7 +230,9 @@ impl From<HashMap<PathBuf, Vec<u8>>> for FakeFileSystem {
     }
 }
 
-impl FileSystem for FakeFileSystem {
+impl FileSystem for FakeFileSystem {}
+
+impl sealed::FileSystemImpl for FakeFileSystem {
     fn canonicalize_path<'a>(path: &'a Path) -> Cow<'a, Path> {
         let mut components = Vec::new();
         for pc in path.components() {
@@ -513,6 +532,8 @@ mod tests {
 
     mod fake_file_system {
         use super::*;
+
+        use super::sealed::FileSystemImpl;
 
         use pretty_assertions::assert_eq;
 
