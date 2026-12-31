@@ -112,7 +112,7 @@ impl<F: FileSystem> Loader<F> {
         let path: Cow<'_, Path> = F::canonicalize_path(path);
         let (id, content) = self
             .filesystem
-            .load_file(&path)
+            .load_file_utf8(&path)
             .map_err(|err| LoadError::IO(err, path.clone().into_owned()))?;
         if loading.contains(&id) {
             return Err(LoadError::IncludeCycle(path.into_owned()).into());
@@ -432,12 +432,11 @@ mod tests {
             .status()
             .expect("mkfifo must run");
         assert!(status.success(), "mkfifo failed: {status}");
-        for (path, content) in [
+        let writers = [
             (root.clone(), "include child.fifo\n"),
             (child, "; comment\n"),
-        ] {
-            std::thread::spawn(move || std::fs::write(path, content));
-        }
+        ]
+        .map(|(path, content)| std::thread::spawn(move || std::fs::write(path, content)));
 
         // Loads in another thread, so that a regression fails instead of hanging the test.
         let (tx, rx) = std::sync::mpsc::channel();
@@ -455,6 +454,12 @@ mod tests {
             .expect("load must not block");
 
         assert_eq!(1, got.expect("must succeed"));
+        for writer in writers {
+            writer
+                .join()
+                .expect("writer must not panic")
+                .expect("write must succeed");
+        }
     }
 
     #[test]
