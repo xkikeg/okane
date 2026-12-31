@@ -46,6 +46,9 @@
   commodity even when zero, as the new `Evaluated::Single`, so `= 0 USD` and `= (10 USD - 10 USD)`
   still assert only USD. Breaking: `Amount::is_absolute_zero` and `Amount::remove_zero_entries`
   are removed; use `Amount::is_zero`.
+* `okane-core` `load::FileSystem` is now sealed, as it's only meant for `ProdFileSystem` and
+  `FakeFileSystem`. Breaking: it can't be implemented outside of the crate, and its methods are no
+  longer public.
 
 ### Fixed
 
