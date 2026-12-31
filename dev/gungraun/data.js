@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798755554692,
+  "lastUpdate": 1798756018444,
   "repoUrl": "https://github.com/xkikeg/okane",
   "entries": {
     "Gungraun Benchmark": [
@@ -4533,6 +4533,95 @@ window.BENCHMARK_DATA = {
           {
             "name": "query_register::register/sort_date_cold",
             "value": 13756092,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_warm",
+            "value": 5198280,
+            "unit": "instructions"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "committer": {
+            "email": "kikeg@kikeg.com",
+            "name": "kikeg",
+            "username": "xkikeg"
+          },
+          "distinct": true,
+          "id": "78d2f766b72836fd43e049759acd2aadc2ceff96",
+          "message": "load: address review comments on include cycle\n\n* Rename load_file() to load_file_utf8().\n* Expect a canonicalized path in load_file_utf8(), so that\n  FakeFileSystem doesn't canonicalize it again.\n* Join the writer threads in the named pipe test.\n* Share the tempfile version in the workspace.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T23:25:13+01:00",
+          "tree_id": "ce930207119bda9955efc404535a93c20fd30cd1",
+          "url": "https://github.com/xkikeg/okane/commit/78d2f766b72836fd43e049759acd2aadc2ceff96"
+        },
+        "date": 1798756017317,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "load_process::load_on_memory/small",
+            "value": 114414843,
+            "unit": "instructions"
+          },
+          {
+            "name": "load_process::process/small",
+            "value": 154729014,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical",
+            "value": 35607061,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_historical_pricedb",
+            "value": 33671419,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/conversion_up_to_date",
+            "value": 45455,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_balance::balance/date_range_middle20",
+            "value": 10877490,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/account_filter",
+            "value": 718926,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical",
+            "value": 28089677,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/conversion_historical_pricedb",
+            "value": 30346170,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/date_range_middle20",
+            "value": 1424551,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/default",
+            "value": 5198995,
+            "unit": "instructions"
+          },
+          {
+            "name": "query_register::register/sort_date_cold",
+            "value": 13756429,
             "unit": "instructions"
           },
           {
