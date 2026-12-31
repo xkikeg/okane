@@ -66,7 +66,7 @@
 * A file that includes itself, directly or via other files, such as `include *.ledger` matching
   the including file, now fails with an error instead of crashing with stack overflow. Including
   the same file twice from different files still works. Breaking: `okane-core` `load::FileSystem`
-  now requires the `FileId` associated type and `file_id()`.
+  now requires the `FileId` associated type and `load_file()`.
 
 ## [0.22.0] - 2026-12-07
 

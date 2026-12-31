@@ -110,25 +110,14 @@ impl<F: FileSystem> Loader<F> {
         Deco: syntax::decoration::Decoration,
     {
         let path: Cow<'_, Path> = F::canonicalize_path(path);
-        let file_id = || {
-            self.filesystem
-                .file_id(&path)
-                .map_err(|err| LoadError::IO(err, path.clone().into_owned()))
-        };
-        // The root file can't be a cycle by itself, so its ID is taken only when it has `include`.
-        // Otherwise a root file which can be opened only once, such as a named pipe, would hang.
-        let mut current_id = None;
-        if !loading.is_empty() {
-            let id = file_id()?;
-            if loading.contains(&id) {
-                return Err(LoadError::IncludeCycle(path.into_owned()).into());
-            }
-            current_id = Some(id);
-        }
-        let content = self
+        let (id, content) = self
             .filesystem
-            .file_content_utf8(&path)
+            .load_file(&path)
             .map_err(|err| LoadError::IO(err, path.clone().into_owned()))?;
+        if loading.contains(&id) {
+            return Err(LoadError::IncludeCycle(path.into_owned()).into());
+        }
+        loading.push(id);
         for parsed in parse::parse_ledger(parse_options, &content) {
             let (ctx, entry) =
                 parsed.map_err(|e| LoadError::Parse(e, path.clone().into_owned()))?;
@@ -158,19 +147,15 @@ impl<F: FileSystem> Loader<F> {
                     }
                     log::debug!("glob {} hit {} files", target, paths.len());
                     paths.sort_unstable();
-                    loading.push(match current_id.take() {
-                        Some(id) => id,
-                        None => file_id()?,
-                    });
                     for path in &paths {
                         self.load_impl(parse_options, path, loading, callback)?;
                     }
-                    current_id = loading.pop();
                     Ok(())
                 }
                 _ => callback(&path, &ctx, &entry),
             }?;
         }
+        loading.pop();
         Ok(())
     }
 }
@@ -433,6 +418,43 @@ mod tests {
             matches!(&got, LoadError::IncludeCycle(p) if p.ends_with("link.ledger")),
             "unexpected error: {got:?}"
         );
+    }
+
+    /// A named pipe can be read only once, so opening it again would block forever.
+    #[cfg(unix)]
+    #[test]
+    fn load_opens_named_pipe_only_once() {
+        let dir = tempfile::tempdir().expect("tempdir must be created");
+        let root = dir.path().join("root.fifo");
+        let child = dir.path().join("child.fifo");
+        let status = std::process::Command::new("mkfifo")
+            .args([&root, &child])
+            .status()
+            .expect("mkfifo must run");
+        assert!(status.success(), "mkfifo failed: {status}");
+        for (path, content) in [
+            (root.clone(), "include child.fifo\n"),
+            (child, "; comment\n"),
+        ] {
+            std::thread::spawn(move || std::fs::write(path, content));
+        }
+
+        // Loads in another thread, so that a regression fails instead of hanging the test.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut count = 0;
+            let result =
+                new_loader(root).load(|_path, _ctx, _entry: &syntax::plain::LedgerEntry| {
+                    count += 1;
+                    Ok::<(), LoadError>(())
+                });
+            let _ = tx.send(result.map(|()| count));
+        });
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("load must not block");
+
+        assert_eq!(1, got.expect("must succeed"));
     }
 
     #[test]

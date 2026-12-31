@@ -24,8 +24,8 @@ pub trait FileSystemImpl {
     /// canonicalize the given path.
     fn canonicalize_path<'a>(path: &'a Path) -> Cow<'a, Path>;
 
-    /// Returns the identity of the file at the given path.
-    fn file_id(&self, path: &Path) -> Result<Self::FileId, std::io::Error>;
+    /// Opens the file only once, and returns its identity and UTF-8 content.
+    fn load_file(&self, path: &Path) -> Result<(Self::FileId, String), std::io::Error>;
 
     /// Load the given path and returns it as UTF-8 String.
     fn file_content_utf8<P: AsRef<Path>>(&self, path: P) -> Result<String, std::io::Error>;
@@ -67,8 +67,10 @@ impl FileSystemImpl for ProdFileSystem {
             })
     }
 
-    fn file_id(&self, path: &Path) -> Result<Self::FileId, std::io::Error> {
-        same_file::Handle::from_path(path).map(ProdFileId)
+    fn load_file(&self, path: &Path) -> Result<(Self::FileId, String), std::io::Error> {
+        let handle = same_file::Handle::from_file(std::fs::File::open(path)?)?;
+        let content = std::io::read_to_string(handle.as_file())?;
+        Ok((ProdFileId(handle), content))
     }
 
     fn file_content_utf8<P: AsRef<Path>>(&self, path: P) -> Result<String, std::io::Error> {
@@ -128,8 +130,9 @@ impl FileSystemImpl for FakeFileSystem {
         Cow::Owned(components.join("/").into())
     }
 
-    fn file_id(&self, path: &Path) -> Result<Self::FileId, std::io::Error> {
-        Ok(Self::canonicalize_path(path).into_owned())
+    fn load_file(&self, path: &Path) -> Result<(Self::FileId, String), std::io::Error> {
+        let content = self.file_content_utf8(path)?;
+        Ok((Self::canonicalize_path(path).into_owned(), content))
     }
 
     fn file_content_utf8<P: AsRef<Path>>(&self, path: P) -> Result<String, std::io::Error> {
