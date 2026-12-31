@@ -69,7 +69,7 @@ Winnow-based recursive-descent parser. `parse::parse_ledger()` is the public ent
 
 ### `core/src/load.rs`
 
-`Loader<F: FileSystem>` reads a file and resolves `include` directives recursively. A `FakeFileSystem` impl is provided for testing (avoids touching real disk). Arena-allocated via `bumpalo`.
+`Loader<F: FileSystem>` reads a file and resolves `include` directives recursively. A `FakeFileSystem` impl is provided for testing (avoids touching real disk). Arena-allocated via `bumpalo`. `FileSystem` (sealed) and its implementations live in `load/fs.rs`.
 
 ### `core/src/report/`
 
