@@ -15,6 +15,11 @@ use super::LoadError;
 /// and can't be implemented outside of this crate.
 pub trait FileSystem: FileSystemImpl {}
 
+/// Identity of a file in [`ProdFileSystem`].
+/// It keeps the file open, so that the identity won't be reused by another file.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ProdFileId(same_file::Handle);
+
 /// Actual interface of [`FileSystem`].
 /// It isn't exported from [`super`], so that it's not a part of the public API.
 pub trait FileSystemImpl {
@@ -25,7 +30,8 @@ pub trait FileSystemImpl {
     fn canonicalize_path<'a>(path: &'a Path) -> Cow<'a, Path>;
 
     /// Opens the file only once, and returns its identity and UTF-8 content.
-    fn load_file(&self, path: &Path) -> Result<(Self::FileId, String), std::io::Error>;
+    /// `path` must be the result of [`Self::canonicalize_path`].
+    fn load_file_utf8(&self, path: &Path) -> Result<(Self::FileId, String), std::io::Error>;
 
     /// Load the given path and returns it as UTF-8 String.
     fn file_content_utf8<P: AsRef<Path>>(&self, path: P) -> Result<String, std::io::Error>;
@@ -37,11 +43,6 @@ pub trait FileSystemImpl {
 
 /// [FileSystem] to regularly reads the files recursively in the local files.
 pub struct ProdFileSystem;
-
-/// Identity of a file in [`ProdFileSystem`].
-/// It keeps the file open, so that the identity won't be reused by another file.
-#[derive(Debug, PartialEq, Eq)]
-pub struct ProdFileId(same_file::Handle);
 
 impl FileSystem for ProdFileSystem {}
 
@@ -67,7 +68,7 @@ impl FileSystemImpl for ProdFileSystem {
             })
     }
 
-    fn load_file(&self, path: &Path) -> Result<(Self::FileId, String), std::io::Error> {
+    fn load_file_utf8(&self, path: &Path) -> Result<(Self::FileId, String), std::io::Error> {
         let handle = same_file::Handle::from_file(std::fs::File::open(path)?)?;
         let content = std::io::read_to_string(handle.as_file())?;
         Ok((ProdFileId(handle), content))
@@ -130,9 +131,9 @@ impl FileSystemImpl for FakeFileSystem {
         Cow::Owned(components.join("/").into())
     }
 
-    fn load_file(&self, path: &Path) -> Result<(Self::FileId, String), std::io::Error> {
+    fn load_file_utf8(&self, path: &Path) -> Result<(Self::FileId, String), std::io::Error> {
         let content = self.file_content_utf8(path)?;
-        Ok((Self::canonicalize_path(path).into_owned(), content))
+        Ok((path.to_owned(), content))
     }
 
     fn file_content_utf8<P: AsRef<Path>>(&self, path: P) -> Result<String, std::io::Error> {
