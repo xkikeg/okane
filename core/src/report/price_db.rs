@@ -20,6 +20,17 @@ pub enum LoadError {
     IO(PathBuf, #[source] std::io::Error),
     #[error("failed to parse price DB file {0}")]
     Parse(PathBuf, #[source] parse::ParseError),
+    #[error("invalid price in price DB file {0} at line {1}")]
+    InvalidPrice(PathBuf, usize, #[source] InvalidPriceError),
+}
+
+/// Error on a price which cannot be registered.
+#[derive(Debug, PartialEq, Eq, Clone, Copy, thiserror::Error)]
+pub enum InvalidPriceError {
+    #[error("price must be positive")]
+    NotPositive,
+    #[error("price must be between different commodities")]
+    SameCommodity,
 }
 
 /// Source of the price information.
@@ -70,13 +81,23 @@ impl<'ctx> PriceEvent<'ctx> {
 }
 
 impl<'ctx> PriceRepositoryBuilder<'ctx> {
-    pub fn insert_price(&mut self, source: PriceSource, event: PriceEvent<'ctx>) {
+    /// Registers the price, both `x` in `y` and `y` in `x`.
+    /// Both values must be positive, and commodities must be different.
+    pub fn insert_price(
+        &mut self,
+        source: PriceSource,
+        event: PriceEvent<'ctx>,
+    ) -> Result<(), InvalidPriceError> {
         if event.price_x.commodity == event.price_y.commodity {
-            // this must be an error returned, instead of log error.
-            log::error!("price log should not contain the self-mention rate");
+            return Err(InvalidPriceError::SameCommodity);
+        }
+        let is_positive = |x: &SingleAmount| x.value.is_sign_positive() && !x.value.is_zero();
+        if !is_positive(&event.price_x) || !is_positive(&event.price_y) {
+            return Err(InvalidPriceError::NotPositive);
         }
         self.insert_impl(source, event.date, event.price_x, event.price_y);
         self.insert_impl(source, event.date, event.price_y, event.price_x);
+        Ok(())
     }
 
     fn insert_impl(
@@ -117,7 +138,7 @@ impl<'ctx> PriceRepositoryBuilder<'ctx> {
             .file_content_utf8(path)
             .map_err(|e| LoadError::IO(path.to_owned(), e))?;
         for entry in parse::price::parse_price_db(&parse::ParseOptions::default(), &content) {
-            let (_, entry) = entry.map_err(|e| LoadError::Parse(path.to_owned(), e))?;
+            let (parsed, entry) = entry.map_err(|e| LoadError::Parse(path.to_owned(), e))?;
             // we cannot skip commodities which doesn't appear in Ledger source,
             // as the price might be computed via indirect relationship.
             // For example, if we have only AUD and JPY in Ledger,
@@ -134,7 +155,10 @@ impl<'ctx> PriceRepositoryBuilder<'ctx> {
                     price_y: rate,
                     date: entry.datetime.date(),
                 },
-            );
+            )
+            .map_err(|e| {
+                LoadError::InvalidPrice(path.to_owned(), parsed.compute_line_start(), e)
+            })?;
         }
         Ok(())
     }
@@ -436,20 +460,107 @@ mod tests {
     use rust_decimal_macros::dec;
 
     #[test]
+    fn insert_price_rejects_invalid_price() {
+        let arena = Bump::new();
+        let mut ctx = ReportContext::new(&arena);
+        let chf = ctx.commodities.ensure("CHF");
+        let eur = ctx.commodities.ensure("EUR");
+        let mut builder = PriceRepositoryBuilder::default();
+        let mut insert = |x, y| {
+            builder.insert_price(
+                PriceSource::Ledger,
+                PriceEvent {
+                    date: date(2024, 10, 1),
+                    price_x: x,
+                    price_y: y,
+                },
+            )
+        };
+
+        assert_eq!(
+            Err(InvalidPriceError::NotPositive),
+            insert(
+                SingleAmount::from_value(chf, dec!(1)),
+                SingleAmount::from_value(eur, dec!(0)),
+            )
+        );
+        assert_eq!(
+            Err(InvalidPriceError::NotPositive),
+            insert(
+                SingleAmount::from_value(chf, dec!(0)),
+                SingleAmount::from_value(eur, dec!(1)),
+            )
+        );
+        assert_eq!(
+            Err(InvalidPriceError::NotPositive),
+            insert(
+                SingleAmount::from_value(chf, dec!(1)),
+                SingleAmount::from_value(eur, dec!(-1)),
+            )
+        );
+        assert_eq!(
+            Err(InvalidPriceError::SameCommodity),
+            insert(
+                SingleAmount::from_value(chf, dec!(1)),
+                SingleAmount::from_value(chf, dec!(2)),
+            )
+        );
+        assert_eq!(
+            Ok(()),
+            insert(
+                SingleAmount::from_value(chf, dec!(1)),
+                SingleAmount::from_value(eur, dec!(1.1)),
+            )
+        );
+        assert_eq!(builder.iter_events().count(), 2);
+    }
+
+    #[test]
+    fn load_price_db_rejects_invalid_price() {
+        for (content, want_line) in [
+            ("P 2024-01-01 USD 150 JPY\nP 2024-01-02 USD 0 JPY\n", 2),
+            ("P 2024-01-01 USD -150 JPY\n", 1),
+            ("P 2024-01-01 USD 1 USD\n", 1),
+        ] {
+            let path = PathBuf::from("path/to/price.db");
+            let fs = load::FakeFileSystem::from(HashMap::from([(
+                path.clone(),
+                content.as_bytes().to_vec(),
+            )]));
+            let arena = Bump::new();
+            let mut ctx = ReportContext::new(&arena);
+            let mut builder = PriceRepositoryBuilder::default();
+
+            let got = builder
+                .load_price_db(&mut ctx, &fs, &path)
+                .expect_err("must fail");
+
+            match got {
+                LoadError::InvalidPrice(got_path, got_line, _) => {
+                    assert_eq!((path, want_line), (got_path, got_line), "{content}")
+                }
+                _ => panic!("unexpected error {got:?} for {content}"),
+            }
+        }
+    }
+
+    #[test]
     fn price_db_computes_direct_price() {
         let arena = Bump::new();
         let mut ctx = ReportContext::new(&arena);
         let chf = ctx.commodities.ensure("CHF");
         let eur = ctx.commodities.ensure("EUR");
         let mut builder = PriceRepositoryBuilder::default();
-        builder.insert_price(
-            PriceSource::Ledger,
-            PriceEvent {
-                date: date(2024, 10, 1),
-                price_x: SingleAmount::from_value(eur, dec!(1)),
-                price_y: SingleAmount::from_value(chf, dec!(0.8)),
-            },
-        );
+        builder
+            .insert_price(
+                PriceSource::Ledger,
+                PriceEvent {
+                    date: date(2024, 10, 1),
+                    price_x: SingleAmount::from_value(eur, dec!(1)),
+                    price_y: SingleAmount::from_value(chf, dec!(0.8)),
+                },
+            )
+            .unwrap();
 
         let db = builder.build_naive();
 
@@ -497,30 +608,36 @@ mod tests {
         let jpy = ctx.commodities.ensure("JPY");
         let mut builder = PriceRepositoryBuilder::default();
 
-        builder.insert_price(
-            PriceSource::Ledger,
-            PriceEvent {
-                date: date(2024, 10, 1),
-                price_x: SingleAmount::from_value(chf, dec!(0.8)),
-                price_y: SingleAmount::from_value(eur, dec!(1)),
-            },
-        );
-        builder.insert_price(
-            PriceSource::Ledger,
-            PriceEvent {
-                date: date(2024, 10, 2),
-                price_x: SingleAmount::from_value(eur, dec!(0.8)),
-                price_y: SingleAmount::from_value(usd, dec!(1)),
-            },
-        );
-        builder.insert_price(
-            PriceSource::Ledger,
-            PriceEvent {
-                date: date(2024, 10, 3),
-                price_x: SingleAmount::from_value(jpy, dec!(100)),
-                price_y: SingleAmount::from_value(usd, dec!(1)),
-            },
-        );
+        builder
+            .insert_price(
+                PriceSource::Ledger,
+                PriceEvent {
+                    date: date(2024, 10, 1),
+                    price_x: SingleAmount::from_value(chf, dec!(0.8)),
+                    price_y: SingleAmount::from_value(eur, dec!(1)),
+                },
+            )
+            .unwrap();
+        builder
+            .insert_price(
+                PriceSource::Ledger,
+                PriceEvent {
+                    date: date(2024, 10, 2),
+                    price_x: SingleAmount::from_value(eur, dec!(0.8)),
+                    price_y: SingleAmount::from_value(usd, dec!(1)),
+                },
+            )
+            .unwrap();
+        builder
+            .insert_price(
+                PriceSource::Ledger,
+                PriceEvent {
+                    date: date(2024, 10, 3),
+                    price_x: SingleAmount::from_value(jpy, dec!(100)),
+                    price_y: SingleAmount::from_value(usd, dec!(1)),
+                },
+            )
+            .unwrap();
 
         // 1 EUR = 0.8 CHF
         // 1 USD = 0.8 EUR
@@ -554,14 +671,16 @@ mod tests {
         let jpy = ctx.commodities.ensure("JPY");
         let mut builder = PriceRepositoryBuilder::default();
         let mut insert = |date, x, y| {
-            builder.insert_price(
-                PriceSource::Ledger,
-                PriceEvent {
-                    date,
-                    price_x: x,
-                    price_y: y,
-                },
-            )
+            builder
+                .insert_price(
+                    PriceSource::Ledger,
+                    PriceEvent {
+                        date,
+                        price_x: x,
+                        price_y: y,
+                    },
+                )
+                .unwrap()
         };
         // CHF -> EUR -> JPY gives 100 JPY, and its oldest rate is on eur_date.
         insert(
@@ -607,14 +726,16 @@ mod tests {
         let eur = ctx.commodities.ensure("EUR");
         let mut builder = PriceRepositoryBuilder::default();
 
-        builder.insert_price(
-            PriceSource::Ledger,
-            PriceEvent {
-                date: date(2024, 1, 1),
-                price_x: SingleAmount::from_value(chf, dec!(0.8)),
-                price_y: SingleAmount::from_value(eur, dec!(1)),
-            },
-        );
+        builder
+            .insert_price(
+                PriceSource::Ledger,
+                PriceEvent {
+                    date: date(2024, 1, 1),
+                    price_x: SingleAmount::from_value(chf, dec!(0.8)),
+                    price_y: SingleAmount::from_value(eur, dec!(1)),
+                },
+            )
+            .unwrap();
 
         builder
             .load_price_db(&mut ctx, &load::ProdFileSystem, &price_db)

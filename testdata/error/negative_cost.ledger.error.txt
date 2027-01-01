@@ -1,0 +1,8 @@
+error: cost or lot exchange must not be negative
+ --> okane/testdata/error/negative_cost.ledger:4:58
+  |
+3 | 2024/09/01 Shop
+4 |     Expenses                                     100 CHF @ -1 USD
+  |                                                          ^^^^^^^^ exchange with negative amount
+5 |     Assets:Banks
+  |

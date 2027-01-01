@@ -6,6 +6,7 @@
 
 * `import` config accepts `format.has_header`. Set it to `false` to import a CSV without a header
   row, with `format.fields` given by column number (https://github.com/xkikeg/okane/issues/239).
+* `okane-core` exports `report::InvalidPriceError`, returned with `LoadError::InvalidPrice`.
 
 ### Changed
 
@@ -74,6 +75,11 @@
   the including file, now fails with an error instead of crashing with stack overflow. Including
   the same file twice from different files still works. The error is the new
   `load::LoadError::IncludeCycle` in `okane-core`.
+* A price DB line with a zero, negative or same-commodity price, such as `P 2024-01-01 USD 0 JPY`,
+  now fails to load with its file and line, instead of panicking with division by zero.
+* A negative cost or lot price, such as `10 USD @ -150 JPY`, is now an error, as in Ledger CLI.
+* A zero amount with a total cost, such as `0 AAPL @@ 10 USD`, no longer panics, and records no
+  price.
 
 ## [0.22.0] - 2026-12-07
 

@@ -24,7 +24,7 @@ pub use commodity::{Commodity, CommodityStore, CommodityTag, OwnedCommodity};
 pub use context::ReportContext;
 pub use error::ReportError;
 pub use eval::{Amount, SingleAmount};
-pub use price_db::LoadError;
+pub use price_db::{InvalidPriceError, LoadError};
 pub use process::{ProcessOptions, process};
 pub use tags::{Tag, TagQuery, TagValue, tags};
 pub use transaction::{Posting, Transaction};
