@@ -68,6 +68,8 @@ pub struct ReportTable {
     pub exchange: Option<String>,
     pub conversion: Option<ConversionMode>,
     pub account_filter: Option<AccountFilterMode>,
+    /// CEL expression selecting the postings, as `--filter`.
+    pub filter: Option<String>,
 }
 
 /// Config table for `[register]`.
@@ -97,6 +99,7 @@ impl MergeOwned for ReportTable {
             exchange: other.exchange.or(self.exchange),
             conversion: other.conversion.or(self.conversion),
             account_filter: other.account_filter.or(self.account_filter),
+            filter: other.filter.or(self.filter),
         }
     }
 }
@@ -272,6 +275,7 @@ impl ResolvePaths for ReportTable {
             exchange: _,
             conversion: _,
             account_filter: _,
+            filter: _,
         } = self;
         resolver.resolve(price_db);
     }
@@ -508,9 +512,11 @@ mod tests {
                 exchange = "JPY"
                 conversion = "historical"
                 account-filter = "exact"
+                filter = 'account.startsWith("Expenses:")'
 
                 [balance]
                 exchange = "CHF"
+                filter = 'payee == "Rent"'
 
                 [register]
                 price-db = "reg.db"
@@ -535,9 +541,11 @@ mod tests {
                     exchange: Some("JPY".to_owned()),
                     conversion: Some(ConversionMode::Historical),
                     account_filter: Some(AccountFilterMode::Exact),
+                    filter: Some(r#"account.startsWith("Expenses:")"#.to_owned()),
                 },
                 balance: ReportTable {
                     exchange: Some("CHF".to_owned()),
+                    filter: Some(r#"payee == "Rent""#.to_owned()),
                     ..ReportTable::default()
                 },
                 register: RegisterTable {
@@ -568,6 +576,7 @@ mod tests {
                 exchange: Some("JPY".to_owned()),
                 conversion: Some(ConversionMode::Historical),
                 account_filter: Some(AccountFilterMode::Regex),
+                filter: Some("base".to_owned()),
             })
             .balance(ReportTable {
                 exchange: Some("CHF".to_owned()),
@@ -592,6 +601,7 @@ mod tests {
         let over = Config::builder()
             .report(ReportTable {
                 exchange: Some("USD".to_owned()),
+                filter: Some("over".to_owned()),
                 ..ReportTable::default()
             })
             .register(RegisterTable {
@@ -620,6 +630,7 @@ mod tests {
                     exchange: Some("USD".to_owned()),
                     conversion: Some(ConversionMode::Historical),
                     account_filter: Some(AccountFilterMode::Regex),
+                    filter: Some("over".to_owned()),
                 },
                 balance: ReportTable {
                     exchange: Some("CHF".to_owned()),
@@ -655,10 +666,12 @@ mod tests {
                 [report]
                 exchange = "JPY"
                 conversion = "historical"
+                filter = "true"
                 [balance]
                 exchange = "CHF"
                 [register]
                 conversion = "up-to-date"
+                filter = "false"
             "#},
         );
         let config = load(&env("/tmp"), &fs).unwrap();
@@ -673,6 +686,9 @@ mod tests {
             Some(ConversionMode::UpToDate)
         );
         assert_eq!(config.ui().exchange.as_deref(), Some("JPY"));
+        assert_eq!(config.balance().filter.as_deref(), Some("true"));
+        assert_eq!(config.register().report.filter.as_deref(), Some("false"));
+        assert_eq!(config.ui().filter.as_deref(), Some("true"));
     }
 
     #[test]

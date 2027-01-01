@@ -11,7 +11,7 @@ use crate::parse::ParsedSpan;
 use crate::{
     report::eval::EvalError,
     syntax::{
-        self,
+        self, ClearState,
         tracked::{Tracked, TrackedSpan},
     },
 };
@@ -21,7 +21,7 @@ use super::{
     context::ReportContext,
     eval::{Amount, Evaluable, OwnedEvalError, PostingAmount, SingleAmount},
     price_db::{PriceEvent, PriceRepositoryBuilder, PriceSource},
-    transaction::{Posting, Transaction},
+    transaction::{Details, Posting, Transaction},
 };
 
 /// Error related to transaction understanding.
@@ -176,13 +176,15 @@ pub fn add_transaction<'ctx>(
     let mut postings = bcc::Vec::with_capacity_in(txn.posts.len(), ctx.arena);
     let mut unfilled: Option<Tracked<usize>> = None;
     let mut balance = Amount::default();
-    let txn_payee: &'ctx str = ctx.arena.alloc_str(&txn.payee);
+    let txn_details: &'ctx Details<'ctx> = ctx.arena.alloc(Details {
+        payee: ctx.arena.alloc_str(&txn.payee),
+        clear_state: txn.clear_state,
+    });
     for (i, posting) in txn.posts.iter().enumerate() {
         let posting = posting.as_undecorated();
         let account_span = posting.account.span();
         let account = ctx.accounts.ensure(posting.account.as_undecorated());
-        // Per-posting `; Payee: ...` metadata overrides the transaction payee.
-        let payee: &'ctx str = posting_payee_override(ctx, posting).unwrap_or(txn_payee);
+        let details = posting_details(ctx, txn_details, posting);
         let (evaluated, price_event) = match process_posting(ctx, bal, txn.date, account, posting)?
         {
             (Some(x), y) => (x, y),
@@ -212,7 +214,7 @@ pub fn add_transaction<'ctx>(
         balance += evaluated.balance_delta;
         postings.push(Posting {
             account,
-            payee,
+            details,
             amount: evaluated.amount.into(),
             converted_amount: evaluated.converted_amount,
         });
@@ -228,6 +230,7 @@ pub fn add_transaction<'ctx>(
     }
     Ok(Transaction {
         date: txn.date,
+        details: txn_details,
         postings: postings.into_boxed_slice(),
     })
 }
@@ -565,6 +568,29 @@ fn posting_lot_exchange<'a, 'ctx>(
     posting_amount.lot.price.as_ref()
 }
 
+/// Returns the [`Details`] of the posting, sharing `txn`'s unless the posting
+/// overrides the payee or the clear state.
+fn posting_details<'ctx>(
+    ctx: &ReportContext<'ctx>,
+    txn: &'ctx Details<'ctx>,
+    posting: &syntax::tracked::Posting,
+) -> &'ctx Details<'ctx> {
+    // Per-posting `; Payee: ...` metadata overrides the transaction payee.
+    let payee = posting_payee_override(ctx, posting);
+    // An unmarked posting takes the state of the transaction.
+    let clear_state = match posting.clear_state {
+        ClearState::Uncleared => None,
+        marked => Some(marked),
+    };
+    if payee.is_none() && clear_state.is_none_or(|state| state == txn.clear_state) {
+        return txn;
+    }
+    ctx.arena.alloc(Details {
+        payee: payee.unwrap_or(txn.payee),
+        clear_state: clear_state.unwrap_or(txn.clear_state),
+    })
+}
+
 /// Returns the per-posting payee override (`; Payee: <name>` metadata), if any,
 /// interned into the report arena.
 fn posting_payee_override<'ctx>(
@@ -583,6 +609,14 @@ fn posting_payee_override<'ctx>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn details<'ctx>(
+        ctx: &ReportContext<'ctx>,
+        payee: &'ctx str,
+        clear_state: ClearState,
+    ) -> &'ctx Details<'ctx> {
+        ctx.arena.alloc(Details { payee, clear_state })
+    }
 
     use bumpalo::Bump;
     use indoc::indoc;
@@ -730,24 +764,25 @@ mod tests {
             add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect("must succeed");
 
         let want = Transaction {
+            details: details(&ctx, "Sample", ClearState::Uncleared),
             date: date(2024, 8, 1),
             postings: bcc::Vec::from_iter_in(
                 [
                     Posting {
                         account: ctx.accounts.ensure("Account 1"),
-                        payee: "Posting 1",
+                        details: details(&ctx, "Posting 1", ClearState::Uncleared),
                         amount: Amount::from_value(ctx.commodities.ensure("JPY"), dec!(200)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        payee: "Posting 2",
+                        details: details(&ctx, "Posting 2", ClearState::Uncleared),
                         amount: Amount::from_value(ctx.commodities.ensure("JPY"), dec!(-100)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        payee: "Posting 3",
+                        details: details(&ctx, "Posting 3", ClearState::Uncleared),
                         amount: Amount::from_value(ctx.commodities.ensure("JPY"), dec!(-100)),
                         converted_amount: None,
                     },
@@ -800,30 +835,31 @@ mod tests {
             add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect("must succeed");
 
         let want = Transaction {
+            details: details(&ctx, "Sample", ClearState::Uncleared),
             date: date(2024, 8, 1),
             postings: bcc::Vec::from_iter_in(
                 [
                     Posting {
                         account: ctx.accounts.ensure("Account 1"),
-                        payee: "Posting 1",
+                        details: details(&ctx, "Posting 1", ClearState::Uncleared),
                         amount: Amount::from_value(jpy, dec!(200)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        payee: "Posting 2",
+                        details: details(&ctx, "Posting 2", ClearState::Uncleared),
                         amount: Amount::from_value(jpy, dec!(100)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 3"),
-                        payee: "Posting 3",
+                        details: details(&ctx, "Posting 3", ClearState::Uncleared),
                         amount: Amount::from_value(jpy, dec!(150)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 4"),
-                        payee: "Posting 4",
+                        details: details(&ctx, "Posting 4", ClearState::Uncleared),
                         amount: Amount::from_value(jpy, dec!(-450)),
                         converted_amount: None,
                     },
@@ -855,30 +891,31 @@ mod tests {
         let got =
             add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect("must succeed");
         let want = Transaction {
+            details: details(&ctx, "Sample", ClearState::Uncleared),
             date: date(2024, 8, 1),
             postings: bcc::Vec::from_iter_in(
                 [
                     Posting {
                         account: ctx.accounts.ensure("Account 1"),
-                        payee: "Posting 1",
+                        details: details(&ctx, "Posting 1", ClearState::Uncleared),
                         amount: Amount::from_value(jpy, dec!(1200)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        payee: "Posting 2",
+                        details: details(&ctx, "Posting 2", ClearState::Uncleared),
                         amount: Amount::from_value(eur, dec!(234)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 3"),
-                        payee: "Posting 3",
+                        details: details(&ctx, "Posting 3", ClearState::Uncleared),
                         amount: Amount::from_value(chf, dec!(34.56)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 4"),
-                        payee: "Posting 4",
+                        details: details(&ctx, "Posting 4", ClearState::Uncleared),
                         amount: Amount::from_iter([
                             (jpy, dec!(-1200)),
                             (eur, dec!(-234)),
@@ -960,18 +997,19 @@ mod tests {
         let okane = ctx.commodities.resolve("OKANE").unwrap();
         let jpy = ctx.commodities.resolve("JPY").unwrap();
         let want = Transaction {
+            details: details(&ctx, "Sample", ClearState::Uncleared),
             date,
             postings: bcc::Vec::from_iter_in(
                 [
                     Posting {
                         account: ctx.accounts.ensure("Account 1"),
-                        payee: "Posting 1",
+                        details: details(&ctx, "Posting 1", ClearState::Uncleared),
                         amount: Amount::from_value(okane, dec!(12)),
                         converted_amount: Some(SingleAmount::from_value(jpy, dec!(1200))),
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        payee: "Posting 2",
+                        details: details(&ctx, "Posting 2", ClearState::Uncleared),
                         amount: Amount::from_value(jpy, dec!(-1200)),
                         converted_amount: None,
                     },
@@ -1016,18 +1054,19 @@ mod tests {
             add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect("must succeed");
 
         let want = Transaction {
+            details: details(&ctx, "Sample", ClearState::Uncleared),
             date: date(2024, 8, 1),
             postings: bcc::Vec::from_iter_in(
                 [
                     Posting {
                         account: ctx.accounts.ensure("Account 1"),
-                        payee: "Posting 1",
+                        details: details(&ctx, "Posting 1", ClearState::Uncleared),
                         amount: Amount::from_value(okane, dec!(12)),
                         converted_amount: Some(SingleAmount::from_value(jpy, dec!(1200))),
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        payee: "Posting 2",
+                        details: details(&ctx, "Posting 2", ClearState::Uncleared),
                         amount: Amount::from_value(jpy, dec!(-1200)),
                         converted_amount: None,
                     },
@@ -1060,24 +1099,25 @@ mod tests {
         let okane = ctx.commodities.resolve("OKANE").unwrap();
         let jpy = ctx.commodities.resolve("JPY").unwrap();
         let want = Transaction {
+            details: details(&ctx, "Sample", ClearState::Uncleared),
             date,
             postings: bcc::Vec::from_iter_in(
                 [
                     Posting {
                         account: ctx.accounts.ensure("Account 1"),
-                        payee: "Posting 1",
+                        details: details(&ctx, "Posting 1", ClearState::Uncleared),
                         amount: Amount::from_value(okane, dec!(-12)),
                         converted_amount: Some(SingleAmount::from_value(jpy, dec!(-1440))),
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        payee: "Posting 2",
+                        details: details(&ctx, "Posting 2", ClearState::Uncleared),
                         amount: Amount::from_value(jpy, dec!(1440)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Income"),
-                        payee: "Posting 3",
+                        details: details(&ctx, "Posting 3", ClearState::Uncleared),
                         amount: Amount::from_value(jpy, dec!(-240)),
                         converted_amount: None,
                     },
@@ -1124,18 +1164,19 @@ mod tests {
         let okane = ctx.commodities.resolve("OKANE").unwrap();
         let jpy = ctx.commodities.resolve("JPY").unwrap();
         let want = Transaction {
+            details: details(&ctx, "Sample", ClearState::Uncleared),
             date,
             postings: bcc::Vec::from_iter_in(
                 [
                     Posting {
                         account: ctx.accounts.ensure("Account 1"),
-                        payee: "Posting 1",
+                        details: details(&ctx, "Posting 1", ClearState::Uncleared),
                         amount: Amount::from_value(okane, dec!(-12)),
                         converted_amount: Some(SingleAmount::from_value(jpy, dec!(-1440))),
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 2"),
-                        payee: "Posting 2",
+                        details: details(&ctx, "Posting 2", ClearState::Uncleared),
                         amount: Amount::from_value(jpy, dec!(1000)),
                         converted_amount: Some(SingleAmount::from_value(
                             okane,
@@ -1144,7 +1185,7 @@ mod tests {
                     },
                     Posting {
                         account: ctx.accounts.ensure("Account 3"),
-                        payee: "Posting 3",
+                        details: details(&ctx, "Posting 3", ClearState::Uncleared),
                         amount: Amount::from_value(jpy, dec!(440)),
                         converted_amount: Some(SingleAmount::from_value(
                             okane,
@@ -1197,36 +1238,37 @@ mod tests {
             add_transaction(&mut ctx, &mut price_repos, &mut bal, &txn).expect("must succeed");
         let eur = ctx.commodities.resolve("EUR").unwrap();
         let want = Transaction {
+            details: details(&ctx, "Petrol Station", ClearState::Uncleared),
             date,
             postings: bcc::Vec::from_iter_in(
                 [
                     Posting {
                         account: ctx.accounts.ensure("Expenses:Travel:Petrol"),
-                        payee: "Petrol Station",
+                        details: details(&ctx, "Petrol Station", ClearState::Uncleared),
                         amount: Amount::from_value(eur, dec!(30.33)),
                         converted_amount: Some(SingleAmount::from_value(chf, dec!(33.065766))),
                     },
                     Posting {
                         account: ctx.accounts.ensure("Expenses:Commissions"),
-                        payee: "Bank",
+                        details: details(&ctx, "Bank", ClearState::Uncleared),
                         amount: Amount::from_value(chf, dec!(1.50)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Expenses:Commissions"),
-                        payee: "Bank",
+                        details: details(&ctx, "Bank", ClearState::Uncleared),
                         amount: Amount::from_value(eur, dec!(0.06)),
                         converted_amount: Some(SingleAmount::from_value(chf, dec!(0.065412))),
                     },
                     Posting {
                         account: ctx.accounts.ensure("Expenses:Commissions"),
-                        payee: "Bank",
+                        details: details(&ctx, "Bank", ClearState::Uncleared),
                         amount: Amount::from_value(chf, dec!(0.07)),
                         converted_amount: None,
                     },
                     Posting {
                         account: ctx.accounts.ensure("Assets:Banks"),
-                        payee: "Petrol Station",
+                        details: details(&ctx, "Petrol Station", ClearState::Uncleared),
                         amount: Amount::from_value(chf, dec!(-34.70)),
                         converted_amount: None,
                     },
