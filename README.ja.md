@@ -103,7 +103,6 @@ ledger = "main.ledger"    # --interactive の --ledger、省略時は source
 `OKANE_CONFIG=path/to/file.toml` を指定するとそのファイルだけを読み、`OKANE_CONFIG=""` または `okane --no-config <command>` はどの設定ファイルも読みません。
 
 Ledger ファイルは `-f` / `--file` か `source` で指定するので、`balance` と `register` の引数はすべてアカウントのパターンになります。
-どちらも無い場合に限り最初の引数をファイルとして扱いますが、この書き方は廃止予定なので使わないでください ([#653](https://github.com/xkikeg/okane/issues/653))。
 
 ### format
 

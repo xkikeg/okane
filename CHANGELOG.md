@@ -37,6 +37,11 @@
 * `import`: `date` formats in the import config, and Viseca statement dates, are read by
   `jiff::fmt::strtime`. A two-digit year (`%y`) is now 1969-2068, as POSIX specifies, where
   chrono read it as 1970-2069.
+* `balance` and `register` no longer take the Ledger file as the first argument, deprecated in
+  0.22.0: their arguments are all account patterns. Breaking: pass the file with `-f` / `--file`,
+  or set `source` in the config file (https://github.com/xkikeg/okane/issues/653).
+* `okane import` no longer takes `--config` / `-c`, deprecated in 0.22.0. Breaking: use `--rules` /
+  `-r` instead (https://github.com/xkikeg/okane/issues/653).
 * `okane-core` no longer depends on bounded-static: its types don't implement
   `ToBoundedStatic` / `IntoBoundedStatic` anymore. `PrettyDecimal` comes from pretty_decimal 0.4
   (was 0.3).

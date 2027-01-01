@@ -173,28 +173,19 @@ fn positionals_are_account_patterns_when_config_gives_source() {
 #[rstest::rstest]
 #[case::balance("balance")]
 #[case::register("register")]
-fn positional_ledger_file_still_works_with_a_warning(#[case] command: &str) {
+fn positional_ledger_file_is_an_error(#[case] command: &str) {
     let ledger = testing::TESTDATA_DIR.join("report/multi_commodity.ledger");
 
     let output = testing::okane()
         .args([command.as_ref(), ledger.as_os_str(), "Assets".as_ref()])
         .assert()
-        .success()
+        .failure()
+        .code(2)
         .get_output()
         .clone();
 
-    let want = without_config(&[
-        command.as_ref(),
-        "-f".as_ref(),
-        ledger.as_os_str(),
-        "Assets".as_ref(),
-    ]);
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), want);
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        stderr.contains("passing the Ledger file as the first argument is deprecated"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("pass it with --file"), "{stderr}");
 }
 
 #[rstest::rstest]
