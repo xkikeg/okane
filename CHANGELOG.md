@@ -52,6 +52,11 @@
 * Breaking: `okane-core` `ConversionStrategy::UpToDate` field `today` is renamed to `as_of`, as it's
   the date to value the amounts at, not necessarily the current date.
 
+### Removed
+
+* Release archives are no longer built for Intel Macs (`x86_64-apple-darwin`). Build okane from
+  source with `cargo install okane` there. Apple silicon archives are still available.
+
 ### Fixed
 
 * `commodity` directive now fails when its `format` uses a different commodity or none
