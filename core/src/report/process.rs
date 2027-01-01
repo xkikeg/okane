@@ -9,6 +9,7 @@ use super::context::ReportContext;
 use super::error::{self, ReportError};
 use super::price_db::PriceRepositoryBuilder;
 use super::query::Ledger;
+use super::tag_set::{TagEntry, TagSet};
 use super::transaction::Transaction;
 
 /// Options to control process behavior.
@@ -63,6 +64,11 @@ struct ProcessAccumulator<'ctx> {
     balance: Balance<'ctx>,
     txns: Vec<Transaction<'ctx>>,
     price_repos: PriceRepositoryBuilder<'ctx>,
+    /// Tags of the `apply tag` directives in effect, one set per directive,
+    /// each including the ones of the enclosing directives.
+    applied_tags: Vec<TagSet<'ctx>>,
+    /// Buffer to collect the tags of a transaction or a posting.
+    scratch_tags: Vec<TagEntry<'ctx>>,
 }
 
 impl<'ctx> ProcessAccumulator<'ctx> {
@@ -71,6 +77,8 @@ impl<'ctx> ProcessAccumulator<'ctx> {
             balance: Balance::default(),
             txns: Vec::new(),
             price_repos: PriceRepositoryBuilder::default(),
+            applied_tags: Vec::new(),
+            scratch_tags: Vec::new(),
         }
     }
 
@@ -85,10 +93,27 @@ impl<'ctx> ProcessAccumulator<'ctx> {
                     ctx,
                     &mut self.price_repos,
                     &mut self.balance,
+                    self.applied_tags.last().copied().unwrap_or_default(),
+                    &mut self.scratch_tags,
                     txn,
                 )?);
                 Ok(())
             }
+            syntax::LedgerStatement::ApplyTag(apply) => {
+                // An inner `apply tag` overrides an outer one of the same key.
+                let entry = book_keeping::tag_entry(ctx, &apply.key, apply.value.as_ref());
+                let outer = self.applied_tags.last().copied().unwrap_or_default();
+                let tags = outer
+                    .overlay(ctx.arena, &mut [entry])
+                    .expect("a single tag can't be duplicated");
+                self.applied_tags.push(tags);
+                Ok(())
+            }
+            syntax::LedgerStatement::EndApplyTag => self
+                .applied_tags
+                .pop()
+                .map(drop)
+                .ok_or(BookKeepError::UnmatchedEndApplyTag),
             syntax::LedgerStatement::Account(account) => process_account(ctx, account),
             syntax::LedgerStatement::Commodity(commodity) => process_commodity(ctx, commodity),
             _ => Ok(()),
@@ -159,14 +184,45 @@ mod tests {
 
     use super::*;
 
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use assert_matches::assert_matches;
     use bumpalo::Bump;
+    use indoc::indoc;
     use maplit::hashmap;
+    use pretty_assertions::assert_eq;
     use rstest::rstest;
 
     use super::super::account::{AccountAggregate, AccountTreeKey};
+    use super::super::tag_set::TagSet;
+
+    fn process_str<'ctx>(
+        ctx: &mut ReportContext<'ctx>,
+        input: &str,
+    ) -> Result<Ledger<'ctx>, ReportError> {
+        let path = PathBuf::from("path/to/file.ledger");
+        let fake = hashmap! { path.clone() => input.as_bytes().to_vec() };
+        let loader: load::Loader<load::FakeFileSystem> = load::Loader::new(path, fake.into());
+        process(ctx, loader, &ProcessOptions::default())
+    }
+
+    /// Returns `key` or `key=value` of each tag, sorted by key.
+    fn tag_strs(tags: &TagSet<'_>) -> Vec<String> {
+        tags.iter()
+            .map(|e| match e.value {
+                None => e.key.as_str().to_string(),
+                Some(v) => format!("{}={}", e.key.as_str(), v),
+            })
+            .collect()
+    }
+
+    fn is_duplicate_tag(err: &ReportError, want_key: &str, on_posting: bool) -> bool {
+        matches!(
+            err,
+            ReportError::BookKeep(BookKeepError::DuplicateTag { key, posting, .. }, _)
+                if key == want_key && posting.is_some() == on_posting
+        )
+    }
 
     use crate::syntax::tracked::TrackedSpan;
 
@@ -199,18 +255,11 @@ mod tests {
         );
     }
 
-    fn process_str(content: &str) -> Result<(), BookKeepError> {
+    /// Runs `content` and returns the book-keeping error, if any.
+    fn book_keep_str(content: &str) -> Result<(), BookKeepError> {
         let arena = Bump::new();
         let mut ctx = ReportContext::new(&arena);
-        let path = PathBuf::from("path/to/file.ledger");
-        let fs = load::FakeFileSystem::from(hashmap! {
-            path.clone() => content.as_bytes().to_vec(),
-        });
-        match process(
-            &mut ctx,
-            load::Loader::new(path, fs),
-            &ProcessOptions::default(),
-        ) {
+        match process_str(&mut ctx, content) {
             Ok(_) => Ok(()),
             Err(ReportError::BookKeep(err, _)) => Err(err),
             Err(err) => panic!("unexpected error: {err:?}"),
@@ -222,7 +271,7 @@ mod tests {
     #[case::alias("commodity Foo\n    alias F\n    format 100.00 F\n")]
     #[case::alias_after_format("commodity Foo\n    format 100.00 F\n    alias F\n")]
     fn process_accepts_commodity_format(#[case] content: &str) {
-        assert_eq!(Ok(()), process_str(content));
+        assert_eq!(Ok(()), book_keep_str(content));
     }
 
     #[rstest]
@@ -234,7 +283,7 @@ mod tests {
                 declared: "Foo".to_string(),
                 format: "Bar".to_string(),
             }),
-            process_str(content)
+            book_keep_str(content)
         );
     }
 
@@ -244,7 +293,7 @@ mod tests {
             Err(BookKeepError::CommodityFormatWithoutCommodity(
                 "Foo".to_string()
             )),
-            process_str("commodity Foo\n    format 100.00\n")
+            book_keep_str("commodity Foo\n    format 100.00\n")
         );
     }
 
@@ -257,7 +306,7 @@ mod tests {
                 "Foo".to_string(),
                 TrackedSpan::new(49..52)
             )),
-            process_str(input)
+            book_keep_str(input)
         );
     }
 
@@ -268,7 +317,173 @@ mod tests {
                 "Bar".to_string(),
                 TrackedSpan::new(38..41)
             )),
-            process_str("commodity Bar\ncommodity Foo\n    alias Bar\n")
+            book_keep_str("commodity Bar\ncommodity Foo\n    alias Bar\n")
+        );
+    }
+
+    #[test]
+    fn process_collects_transaction_and_posting_tags() {
+        let arena = Bump::new();
+        let mut ctx = ReportContext::new(&arena);
+        let input = indoc! {"
+            2024/01/01 Shop
+                ; :food:daily:
+                ; trip: Kyoto
+                Expenses:Food       10 CHF  ; :snack:
+                Assets:Bank         ; Payee: ATM
+        "};
+        let ledger = process_str(&mut ctx, input).unwrap();
+        let txn = ledger.transactions().next().unwrap();
+        assert_eq!(vec!["daily", "food", "trip=Kyoto"], tag_strs(&txn.tags()));
+        // Postings have the tags of the transaction too.
+        assert_eq!(
+            vec!["daily", "food", "snack", "trip=Kyoto"],
+            tag_strs(&txn.postings[0].tags())
+        );
+        assert_eq!(
+            vec!["Payee=ATM", "daily", "food", "trip=Kyoto"],
+            tag_strs(&txn.postings[1].tags())
+        );
+    }
+
+    #[test]
+    fn process_applies_nested_apply_tags() {
+        let arena = Bump::new();
+        let mut ctx = ReportContext::new(&arena);
+        let input = indoc! {"
+            apply tag trip: Kyoto
+
+            2024/01/01 Train
+                Expenses:Travel     10 CHF
+                Assets:Bank
+
+            apply tag business
+
+            2024/01/02 Hotel
+                ; :hotel:
+                Expenses:Travel     20 CHF
+                Assets:Bank
+
+            end apply tag
+
+            2024/01/03 Dinner
+                Expenses:Food       30 CHF
+                Assets:Bank
+
+            end apply tag
+
+            2024/01/04 Home
+                Expenses:Food       40 CHF
+                Assets:Bank
+        "};
+        let ledger = process_str(&mut ctx, input).unwrap();
+        let got: Vec<Vec<String>> = ledger.transactions().map(|t| tag_strs(&t.tags())).collect();
+        assert_eq!(
+            vec![
+                vec!["trip=Kyoto".to_string()],
+                vec![
+                    "business".to_string(),
+                    "hotel".to_string(),
+                    "trip=Kyoto".to_string()
+                ],
+                vec!["trip=Kyoto".to_string()],
+                vec![],
+            ],
+            got
+        );
+        // Postings without tags of their own share the transaction's.
+        let first = ledger.transactions().next().unwrap();
+        assert!(first.postings.iter().all(|p| p.tags() == first.tags()));
+    }
+
+    #[test]
+    fn process_allows_posting_tag_overriding_transaction_tag() {
+        let arena = Bump::new();
+        let mut ctx = ReportContext::new(&arena);
+        let input = indoc! {"
+            2024/01/01 Shop
+                ; trip: Kyoto
+                Expenses:Food       10 CHF  ; trip: Osaka
+                Assets:Bank
+        "};
+        let ledger = process_str(&mut ctx, input).unwrap();
+        let txn = ledger.transactions().next().unwrap();
+        assert_eq!(vec!["trip=Kyoto"], tag_strs(&txn.tags()));
+        assert_eq!(vec!["trip=Osaka"], tag_strs(&txn.postings[0].tags()));
+    }
+
+    #[test]
+    fn process_rejects_duplicate_transaction_tag() {
+        let arena = Bump::new();
+        let mut ctx = ReportContext::new(&arena);
+        let input = indoc! {"
+            2024/01/01 Shop
+                ; :trip:
+                ; trip: Kyoto
+                Expenses:Food       10 CHF
+                Assets:Bank
+        "};
+        let err = process_str(&mut ctx, input).unwrap_err();
+        assert!(is_duplicate_tag(&err, "trip", false), "{err:?}");
+    }
+
+    #[test]
+    fn process_rejects_duplicate_posting_tag() {
+        let arena = Bump::new();
+        let mut ctx = ReportContext::new(&arena);
+        let input = indoc! {"
+            2024/01/01 Shop
+                Expenses:Food       10 CHF  ; :snack:snack:
+                Assets:Bank
+        "};
+        let err = process_str(&mut ctx, input).unwrap_err();
+        assert!(is_duplicate_tag(&err, "snack", true), "{err:?}");
+    }
+
+    /// As in Ledger, the innermost scope wins: a transaction tag over an
+    /// `apply tag`, and an inner `apply tag` over an outer one.
+    #[test]
+    fn process_inner_tag_overrides_apply_tag() {
+        let arena = Bump::new();
+        let mut ctx = ReportContext::new(&arena);
+        let input = indoc! {"
+            apply tag trip: Kyoto
+
+            2024/01/01 Shop
+                ; trip: Osaka
+                Expenses:Food       10 CHF
+                Assets:Bank
+
+            apply tag trip: Nara
+
+            2024/01/02 Temple
+                Expenses:Travel     20 CHF
+                Assets:Bank
+
+            end apply tag
+
+            2024/01/03 Station
+                Expenses:Travel     30 CHF
+                Assets:Bank
+
+            end apply tag
+        "};
+        let ledger = process_str(&mut ctx, input).unwrap();
+        let got: Vec<Vec<String>> = ledger.transactions().map(|t| tag_strs(&t.tags())).collect();
+        assert_eq!(
+            vec![vec!["trip=Osaka"], vec!["trip=Nara"], vec!["trip=Kyoto"]],
+            got
+        );
+    }
+
+    #[test]
+    fn process_rejects_unmatched_end_apply_tag() {
+        let arena = Bump::new();
+        let mut ctx = ReportContext::new(&arena);
+        let err = process_str(&mut ctx, "end apply tag\n").unwrap_err();
+        assert_matches!(
+            err,
+            ReportError::BookKeep(BookKeepError::UnmatchedEndApplyTag, _)
         );
     }
 }
