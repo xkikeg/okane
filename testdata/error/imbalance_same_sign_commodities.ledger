@@ -1,0 +1,6 @@
+; Example of Ledger with two commodities in the same sign,
+; which cannot be an exchange of one into the other.
+
+2024/01/20 * Shop
+    Assets:Bank                                  10 USD
+    Expenses:Food                                10 EUR

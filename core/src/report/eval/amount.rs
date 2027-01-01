@@ -740,6 +740,29 @@ mod tests {
     }
 
     #[test]
+    fn test_maybe_pair() {
+        let arena = Bump::new();
+        let mut ctx = ReportContext::new(&arena);
+        let jpy = ctx.commodities.ensure("JPY");
+        let usd = ctx.commodities.ensure("USD");
+        let chf = ctx.commodities.ensure("CHF");
+
+        assert_eq!(None, Amount::zero().maybe_pair());
+        assert_eq!(None, Amount::from_value(jpy, dec!(100)).maybe_pair());
+        assert_eq!(
+            Some((
+                SingleAmount::from_value(jpy, dec!(-150)),
+                SingleAmount::from_value(usd, dec!(1)),
+            )),
+            Amount::from_iter([(jpy, dec!(-150)), (usd, dec!(1))]).maybe_pair()
+        );
+        assert_eq!(
+            None,
+            Amount::from_iter([(jpy, dec!(-150)), (usd, dec!(1)), (chf, dec!(1))]).maybe_pair()
+        );
+    }
+
+    #[test]
     fn test_round() {
         let arena = Bump::new();
         let mut ctx = ReportContext::new(&arena);

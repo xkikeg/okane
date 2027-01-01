@@ -509,7 +509,10 @@ fn check_balance<'ctx>(
     if balance.is_zero() {
         return Ok(());
     }
-    if let Some((a1, a2)) = balance.maybe_pair() {
+    if let Some((a1, a2)) = balance.maybe_pair()
+        // exchange needs one commodity going out, and the other coming in.
+        && a1.value.is_sign_positive() != a2.value.is_sign_positive()
+    {
         // fill in converted amount.
         for p in postings.iter_mut() {
             let amount: Result<SingleAmount<'_>, _> = (&p.amount).try_into();
